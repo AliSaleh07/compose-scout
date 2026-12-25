@@ -14,7 +14,7 @@ Pick a directory and a port that are free.
 
 ```bash
 sudo mkdir /opt/cyber-academy && sudo chown "$USER" /opt/cyber-academy
-git clone <this repository> /opt/cyber-academy && cd /opt/cyber-academy
+git clone --single-branch -b cyber-academy https://github.com/AliSaleh07/compose-scout /opt/cyber-academy && cd /opt/cyber-academy
 ops/setup.sh https://academy.example.com you@example.com 8088   # prints the first password once
 docker compose build
 docker compose up -d --wait
