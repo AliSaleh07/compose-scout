@@ -1,0 +1,373 @@
+labs:
+- slug: aws-least-privilege
+  track: aws
+  title: IAM policy بأقل صلاحية
+  area: AWS
+  difficulty: 3
+  minutes: 30
+  concepts: [aws-iam]
+  scenario: |
+    تطبيق فواتير على EC2 بياخد صلاحياته من IAM role. محتاج يقرا الملفات اللي تحت `invoices/` في bucket اسمه `acme-billing`، ويعرض أسماءها، ومش محتاج أكتر من كده. الـ policy الحالية في `~/policy.json` فيها `s3:*` على كل حاجة.
+
+    الفحص بيشغّل محاكي صغير لقواعد الـ IAM على طلبات محددة. المحاكي بيفهم `Effect` و`Action` و`Resource` و`Condition` من نوع `StringLike` أو `StringEquals` على `s3:prefix` بس.
+  tasks:
+  - id: read
+    title: مسموح `s3:GetObject` على `invoices/*`
+    hints: ["الـ object ARN شكله `arn:aws:s3:::bucket/key`."]
+  - id: list
+    title: مسموح `s3:ListBucket` للـ prefix ده بس
+    hints: ["`ListBucket` بيتطبق على ARN الـ bucket نفسه، من غير `/*`.", "`\"Condition\": {\"StringLike\": {\"s3:prefix\": [\"invoices/*\"]}}`"]
+  - id: deny-write
+    title: الكتابة والمسح مرفوضين
+    hints: ["مش محتاج `Deny` صريح. أي حاجة مش مسموح بيها مرفوضة من الأساس."]
+  - id: deny-other
+    title: مفيش وصول لأي prefix أو bucket أو service تانية
+    hints: ["دوّر على `*` في الـ Resource والـ Action."]
+  setup: |
+    echo '{"Version":"2012-10-17","Statement":[{"Sid":"App","Effect":"Allow","Action":"s3:*","Resource":"*"}]}' | jq . > ~/policy.json
+  check: |
+    import fnmatch
+    pol = json.loads(read("policy.json")); L = lambda v: v if isinstance(v, list) else [v]
+    st = L(pol["Statement"])
+    m = lambda pat, v: fnmatch.fnmatchcase(v, pat.replace("[", "[[]"))
+    def allowed(action, res, prefix=None):
+        out = False
+        for s in st:
+            if set(s) - {"Sid", "Effect", "Action", "Resource", "Condition"}: raise ValueError("المحاكي مش بيدعم: " + ", ".join(set(s) - {"Sid", "Effect", "Action", "Resource", "Condition"}))
+            if not any(m(a.lower(), action.lower()) for a in L(s["Action"])) or not any(m(r, res) for r in L(s["Resource"])): continue
+            ok = True
+            for op, kv in s.get("Condition", {}).items():
+                if op not in ("StringLike", "StringEquals") or set(kv) != {"s3:prefix"}: raise ValueError("شرط المحاكي مش بيدعمه: " + op)
+                v = L(kv["s3:prefix"]); ok = ok and prefix is not None and any(m(x, prefix) if op == "StringLike" else x == prefix for x in v)
+            if ok and s["Effect"] == "Deny": return False
+            if ok: out = True
+        return out
+    B = "arn:aws:s3:::acme-billing"
+    @task("read")
+    def _():
+        ok = allowed("s3:GetObject", B + "/invoices/2026/12.pdf"); return ok, "القراءة مسموحة." if ok else "GetObject على invoices/2026/12.pdf مرفوض."
+    @task("list")
+    def _():
+        a = allowed("s3:ListBucket", B, "invoices/"); b = allowed("s3:ListBucket", B, "payroll/") or allowed("s3:ListBucket", B)
+        return a and not b, "الـ list محدود بالـ prefix." if a and not b else ("الـ list للـ prefix الصح مرفوض." if not a else "الـ list لسه بيشتغل على prefixes تانية.")
+    @task("deny-write")
+    def _():
+        w = [x for x in ("s3:PutObject", "s3:DeleteObject", "s3:PutBucketPolicy") if allowed(x, B + "/invoices/a.pdf") or allowed(x, B)]
+        return bool(st) and not w, "مرفوضين." if not w else "لسه مسموح: " + ", ".join(w)
+    @task("deny-other")
+    def _():
+        o = [n for n, a, r in (("payroll/", "s3:GetObject", B + "/payroll/x.csv"), ("bucket تاني", "s3:GetObject", "arn:aws:s3:::acme-backups/db.sql"), ("iam:PassRole", "iam:PassRole", "arn:aws:iam::123456789012:role/admin")) if allowed(a, r)]
+        return bool(st) and not o, "مقفول." if not o else "لسه مفتوح: " + ", ".join(o)
+  debrief: |
+    الـ IAM بيبدأ من الرفض: محتاج `Allow` صريح، وأي `Deny` صريح بيكسب. أكتر غلطة منتشرة هنا هي الخلط بين ARN الـ bucket (للـ `ListBucket`) وARN الـ objects (للـ `GetObject`).
+
+    المحاكي ده مبسّط. على حساب حقيقي استخدم IAM policy simulator وIAM Access Analyzer.
+- slug: cloudsec-cloudtrail
+  track: cloudsec
+  title: مفتاح AWS اتسرّب، اتبع الأثر
+  area: Cloud Security
+  difficulty: 4
+  minutes: 35
+  concepts: [cloudsec-detection, cloudsec-identity]
+  scenario: |
+    GuardDuty نبّه على نشاط غريب. معاك نسخة CloudTrail في `~/trail.json` (بيانات مولّدة للتدريب). حدد اللي حصل واكتبه في `~/report.json`:
+
+    ```json
+    {"access_key": "", "source_ip": "", "first_event": "", "persistence_event": "", "new_principal": ""}
+    ```
+  tasks:
+  - id: key
+    title: "`access_key`: المفتاح المسروق"
+    hints: ["دوّر على مفتاح اتستخدم من IPs مختلفة عن المعتاد.", "`jq -r '.Records[] | [.userIdentity.accessKeyId, .sourceIPAddress] | @tsv' trail.json | sort | uniq -c`"]
+  - id: ip
+    title: "`source_ip`: عنوان المهاجم"
+    hints: ["الـ IP اللي ظهر مع المفتاح ده بس، وعدد طلباته قليل."]
+  - id: first
+    title: "`first_event`: أول `eventName` عمله المهاجم"
+    hints: ["رتّب بـ `eventTime`. الملف مش مترتب.", "`jq '[.Records[] | select(.sourceIPAddress==\"...\")] | sort_by(.eventTime) | .[].eventName'`"]
+  - id: persist
+    title: "`persistence_event` و`new_principal`: عمل إيه عشان يفضل موجود، وباسم إيه؟"
+    hints: ["قفل المفتاح المسروق لوحده مش هيخرّجه. دوّر على إنشاء identity أو credential جديد نجح فعلًا.", "بص على `errorCode` كمان: مش كل محاولة نجحت."]
+  setup: |
+    python3 - <<'P'
+    import json, random
+    random.seed(7)
+    R = []
+    def ev(t, user, key, ip, name, src, req=None, err=None):
+        r = {"eventTime": t, "eventName": name, "eventSource": src + ".amazonaws.com", "sourceIPAddress": ip, "userIdentity": {"type": "IAMUser", "userName": user, "accessKeyId": key}, "requestParameters": req}
+        if err: r["errorCode"] = err
+        R.append(r)
+    users = [("ci-deploy", "AKIAEXAMPLECIDEPLOY1", "203.0.113.10"), ("backup", "AKIAEXAMPLEBACKUP001", "203.0.113.22"), ("mona", "AKIAEXAMPLEMONA00001", "198.51.100.7")]
+    for i in range(240):
+        u, k, ip = random.choice(users)
+        n, s = random.choice([("GetObject", "s3"), ("PutObject", "s3"), ("DescribeInstances", "ec2"), ("GetCallerIdentity", "sts")])
+        ev(f"2026-12-19T{random.randint(0,23):02d}:{random.randint(0,59):02d}:{random.randint(0,59):02d}Z", u, k, ip, n, s)
+    A = ("ci-deploy", "AKIAEXAMPLECIDEPLOY1", "192.0.2.166")
+    ev("2026-12-19T21:14:05Z", *A, "GetCallerIdentity", "sts")
+    ev("2026-12-19T21:14:41Z", *A, "ListBuckets", "s3")
+    ev("2026-12-19T21:16:02Z", *A, "AttachUserPolicy", "iam", {"userName": "ci-deploy", "policyArn": "arn:aws:iam::aws:policy/AdministratorAccess"}, "AccessDenied")
+    ev("2026-12-19T21:17:20Z", *A, "CreateUser", "iam", {"userName": "aws-support"}, "AccessDenied")
+    ev("2026-12-19T21:19:33Z", *A, "CreateAccessKey", "iam", {"userName": "backup"})
+    ev("2026-12-19T21:22:10Z", *A, "GetObject", "s3", {"bucketName": "acme-billing", "key": "exports/customers.csv"})
+    random.shuffle(R)
+    json.dump({"Records": R}, open("/home/student/trail.json", "w"), indent=1)
+    json.dump({"access_key": "", "source_ip": "", "first_event": "", "persistence_event": "", "new_principal": ""}, open("/home/student/report.json", "w"), indent=2)
+    P
+  check: |
+    r = json.loads(read("report.json"))
+    def eq(k, v): return str(r.get(k, "")).strip() == v
+    @task("key")
+    def _(): return eq("access_key", "AKIAEXAMPLECIDEPLOY1"), "صح." if eq("access_key", "AKIAEXAMPLECIDEPLOY1") else "المفتاح ده نشاطه كله من عنوانه المعتاد."
+    @task("ip")
+    def _(): return eq("source_ip", "192.0.2.166"), "صح." if eq("source_ip", "192.0.2.166") else "العنوان ده مش عنوان المهاجم."
+    @task("first")
+    def _(): return eq("first_event", "GetCallerIdentity"), "صح: بيسأل أنا مين الأول." if eq("first_event", "GetCallerIdentity") else "رتّب أحداث المهاجم بالوقت."
+    @task("persist")
+    def _():
+        ok = eq("persistence_event", "CreateAccessKey") and eq("new_principal", "backup")
+        return ok, "صح: مفتاح جديد لمستخدم موجود، وده أهدى من إنشاء مستخدم." if ok else "ركّز على اللي نجح من غير errorCode، وعلى اسم المستخدم اللي في requestParameters."
+  debrief: |
+    الترتيب مهم في الرد: اقفل المفتاح المسروق **و**المفتاح الجديد بتاع `backup`، وبعدها راجع كل اللي المفتاحين عملوه، وبلّغ إن `customers.csv` اتقرا.
+
+    المحاولات الفاشلة دليل مهم برضه: `AccessDenied` ورا بعض من نفس المفتاح تستاهل alert لوحدها. والحل الجذري إن الـ CI ميستخدمش مفتاح دائم أصلًا، ويدخل بـ OIDC.
+- slug: terraform-review
+  track: terraform
+  title: راجع Terraform قبل الـ apply
+  area: Terraform
+  difficulty: 3
+  minutes: 30
+  concepts: [tf-state, tf-security]
+  scenario: |
+    زميلك بعتلك `~/infra` للمراجعة. الكود هيعمل `apply` من غير أخطاء، بس فيه أربع مشاكل لازم تتصلح قبل الـ merge.
+
+    الفحص static على ملفات `.tf`، ومش محتاج Terraform أو حساب AWS.
+  tasks:
+  - id: backend
+    title: الـ state في S3 backend مع `encrypt = true` و`use_lockfile = true`
+    hints: ["`terraform { backend \"s3\" { ... } }`", "محتاج `bucket` و`key` و`region`، ومعاهم `encrypt` و`use_lockfile`."]
+  - id: secret
+    title: كلمة سر الـ DB متبقاش مكتوبة في الكود، والـ variable بتاعها `sensitive` ومن غير default
+    hints: ["`variable \"db_password\" { type = string, sensitive = true }` كل argument في سطر.", "`sensitive` بيخفي القيمة من الـ output بس. القيمة بتفضل في الـ state."]
+  - id: ssh
+    title: الـ SSH ميبقاش مفتوح لـ `0.0.0.0/0`
+    hints: ["حط range محدد زي `203.0.113.0/24`، أو اشيل القاعدة واستخدم SSM Session Manager."]
+  - id: gitignore
+    title: "`.gitignore` بيستبعد الـ state و`.terraform/` وملفات `*.tfvars`"
+    hints: ["`*.tfstate` و`*.tfstate.*` و`.terraform/` و`*.tfvars`. سيب `.terraform.lock.hcl` يتعمله commit."]
+  setup: |
+    mkdir -p ~/infra && cd ~/infra
+    cat > main.tf <<'T'
+    provider "aws" {
+      region = "eu-central-1"
+    }
+
+    resource "aws_security_group" "app" {
+      name = "app"
+      ingress {
+        description = "ssh"
+        from_port   = 22
+        to_port     = 22
+        protocol    = "tcp"
+        cidr_blocks = ["0.0.0.0/0"]
+      }
+    }
+
+    resource "aws_db_instance" "main" {
+      identifier        = "billing"
+      engine            = "postgres"
+      instance_class    = "db.t4g.micro"
+      allocated_storage = 20
+      username          = "billing"
+      password          = "Sup3rS3cret-example"
+      storage_encrypted = true
+    }
+    T
+    touch variables.tf .gitignore
+  check: |
+    import glob
+    src = "\n".join(open(f).read() for f in sorted(glob.glob(H + "/infra/*.tf")))
+    src = re.sub(r"/\*.*?\*/", "", src, flags=re.S); src = re.sub(r"(?m)(^|\s)(#|//).*$", "", src)
+    def blocks(head):
+        out = []
+        for m in re.finditer(head + r"\s*\{", src):
+            d, i = 1, m.end()
+            while d and i < len(src): d += {"{": 1, "}": -1}.get(src[i], 0); i += 1
+            out.append(src[m.end():i - 1])
+        return out
+    has = lambda b, k, v: re.search(rf"(?m)\b{k}\s*=\s*{v}", b)
+    @task("backend")
+    def _():
+        b = blocks(r'backend\s+"s3"')
+        miss = [k for k in ("bucket", "key", "region") if not b or not has(b[0], k, r'"[^"]+"')] + [k for k in ("encrypt", "use_lockfile") if not b or not has(b[0], k, "true")]
+        return not miss, "الـ backend مظبوط." if not miss else "ناقص في الـ backend: " + ", ".join(miss)
+    @task("secret")
+    def _():
+        db = blocks(r'resource\s+"aws_db_instance"\s+"main"')[0]
+        m = re.search(r"\bpassword\w*\s*=\s*(\S+)", db)
+        if "manage_master_user_password" in db and not m: return True, "AWS بتدير كلمة السر، وده أحسن حل."
+        v = m and re.match(r"var\.(\w+)", m.group(1))
+        if not v: return False, "الـ password لازم ييجي من variable."
+        b = blocks(rf'variable\s+"{v.group(1)}"')
+        ok = b and has(b[0], "sensitive", "true") and not re.search(r"\bdefault\s*=", b[0])
+        return bool(ok), "تمام." if ok else "الـ variable لازم تبقى sensitive ومن غير default."
+    @task("ssh")
+    def _():
+        rules = blocks("ingress") + blocks(r'resource\s+"aws_vpc_security_group_ingress_rule"\s+"\w+"')
+        bad = [r for r in rules if re.search(r"0\.0\.0\.0/0|::/0", r) and (m := re.search(r"from_port\s*=\s*(\d+)", r)) and (t := re.search(r"to_port\s*=\s*(\d+)", r)) and int(m[1]) <= 22 <= int(t[1])]
+        return not bad and "aws_security_group" in src, "مقفول على الإنترنت." if not bad else "لسه فيه ingress على 22 مفتوح للكل."
+    @task("gitignore")
+    def _():
+        g = {l.strip().lstrip("/").rstrip("/") for l in read("infra/.gitignore").splitlines()}
+        miss = [n for n, alts in (("*.tfstate", {"*.tfstate", "*.tfstate*"}), ("*.tfstate.*", {"*.tfstate.*", "*.tfstate*"}), (".terraform/", {".terraform", "**/.terraform/*", "**/.terraform"}), ("*.tfvars", {"*.tfvars", "*.tfvars*"})) if not g & alts]
+        return not miss, "تمام." if not miss else "ناقص: " + ", ".join(miss)
+  debrief: |
+    `sensitive = true` مش تشفير: القيمة بتتكتب في الـ state والـ plan، و`terraform output -json` بيطبعها. عشان كده حماية الـ state نفسه هي الأساس. لو نسخة Terraform عندك 1.11 أو أحدث والـ provider بيدعمها، الـ write-only arguments بتمنع القيمة تدخل الـ state أصلًا.
+- slug: k8s-broken-deployment
+  track: kubernetes
+  title: Deployment مش بيوصله traffic
+  area: Kubernetes
+  difficulty: 4
+  minutes: 35
+  concepts: [k8s-workloads, k8s-security]
+  scenario: |
+    في `~/k8s/app.yaml` فيه Deployment وService. الـ pods شغالة، والـ Service ملهاش endpoints. وفي نفس الوقت، الـ namespace هيتطبق عليه Pod Security Standard من مستوى `restricted`، والـ pod الحالي هيترفض.
+
+    الفحص بيقرا الـ manifest ومش بيشغّل cluster.
+  tasks:
+  - id: selector
+    title: الـ Service تلاقي الـ pods، والـ port يوصل للتطبيق
+    hints: ["قارن `spec.selector` في الـ Service بـ `template.metadata.labels`.", "`targetPort` لازم يساوي الـ containerPort (رقم أو اسم)."]
+  - id: probes
+    title: "`readinessProbe` و`livenessProbe` موجودين"
+    hints: ["الـ readiness بتتحكم في الـ endpoints، والـ liveness بتعمل restart. متخليش الـ liveness تعتمد على الـ database."]
+  - id: resources
+    title: requests للـ cpu والـ memory، وlimit للـ memory
+    hints: ["`resources.requests.cpu` زي `100m`، و`resources.limits.memory` زي `256Mi`."]
+  - id: restricted
+    title: الـ pod يعدّي مستوى `restricted`
+    hints: ["المطلوب: `runAsNonRoot: true`، و`allowPrivilegeEscalation: false`، و`capabilities.drop: [\"ALL\"]`، و`seccompProfile.type: RuntimeDefault`.", "أول وآخر واحدة ينفعوا على مستوى الـ pod. الاتنين اللي في النص على مستوى الـ container بس."]
+  setup: |
+    mkdir -p ~/k8s
+    cat > ~/k8s/app.yaml <<'Y'
+    apiVersion: apps/v1
+    kind: Deployment
+    metadata:
+      name: billing
+    spec:
+      replicas: 3
+      selector:
+        matchLabels:
+          app: billing
+      template:
+        metadata:
+          labels:
+            app: billing
+        spec:
+          containers:
+            - name: api
+              image: ghcr.io/acme/billing:1.4.2
+              ports:
+                - containerPort: 8080
+    ---
+    apiVersion: v1
+    kind: Service
+    metadata:
+      name: billing
+    spec:
+      selector:
+        app: billing-api
+      ports:
+        - port: 80
+          targetPort: 80
+    Y
+  check: |
+    import yaml
+    docs = {d["kind"]: d for d in yaml.safe_load_all(read("k8s/app.yaml")) if d}
+    dep, svc = docs["Deployment"]["spec"], docs["Service"]["spec"]
+    pod = dep["template"]["spec"]; cs = pod["containers"]; labels = dep["template"]["metadata"]["labels"]
+    @task("selector")
+    def _():
+        if dep["selector"]["matchLabels"].items() - labels.items(): return False, "الـ selector بتاع الـ Deployment مش مطابق لـ labels الـ template، والـ API server هيرفضه."
+        if not svc.get("selector") or svc["selector"].items() - labels.items(): return False, "الـ Service بتختار labels مش موجودة على الـ pods."
+        ports = {p["containerPort"] for c in cs for p in c.get("ports", [])} | {p.get("name") for c in cs for p in c.get("ports", [])}
+        ok = all(p.get("targetPort", p["port"]) in ports for p in svc["ports"])
+        return ok, "الـ Service بقى ليها endpoints." if ok else "الـ targetPort مش مطابق لأي containerPort."
+    @task("probes")
+    def _():
+        miss = [f"{c['name']}: {k}" for c in cs for k in ("readinessProbe", "livenessProbe") if not any(h in (c.get(k) or {}) for h in ("httpGet", "tcpSocket", "exec", "grpc"))]
+        return not miss, "الاتنين موجودين." if not miss else "ناقص: " + ", ".join(miss)
+    @task("resources")
+    def _():
+        miss = []
+        for c in cs:
+            r = c.get("resources") or {}
+            miss += [k for k, v in (("requests.cpu", (r.get("requests") or {}).get("cpu")), ("requests.memory", (r.get("requests") or {}).get("memory")), ("limits.memory", (r.get("limits") or {}).get("memory"))) if not v]
+        return not miss, "تمام." if not miss else "ناقص: " + ", ".join(miss)
+    @task("restricted")
+    def _():
+        ps, bad = pod.get("securityContext") or {}, []
+        for c in cs + pod.get("initContainers", []):
+            s = c.get("securityContext") or {}; cap = s.get("capabilities") or {}
+            if s.get("runAsNonRoot", ps.get("runAsNonRoot")) is not True: bad.append("runAsNonRoot")
+            if s.get("runAsUser", ps.get("runAsUser")) == 0: bad.append("runAsUser: 0")
+            if s.get("allowPrivilegeEscalation") is not False: bad.append("allowPrivilegeEscalation")
+            if "ALL" not in (cap.get("drop") or []) or set(cap.get("add") or []) - {"NET_BIND_SERVICE"}: bad.append("capabilities")
+            if (s.get("seccompProfile") or ps.get("seccompProfile") or {}).get("type") not in ("RuntimeDefault", "Localhost"): bad.append("seccompProfile")
+            if s.get("privileged"): bad.append("privileged")
+        if any(pod.get(k) for k in ("hostNetwork", "hostPID", "hostIPC")): bad.append("host namespaces")
+        if any("hostPath" in v for v in pod.get("volumes", [])): bad.append("hostPath")
+        return not bad, "يعدّي restricted." if not bad else "محتاج: " + ", ".join(sorted(set(bad)))
+  debrief: |
+    الـ Service مبتعرفش الـ Deployment. الرابط الوحيد بينهم labels. أول حاجة تبص عليها لما الـ traffic يقف: `kubectl get endpointslices -l kubernetes.io/service-name=billing`. لو فاضية، المشكلة في الـ selector أو الـ readiness، ومش في الشبكة.
+- slug: devsecops-leaked-secret
+  track: devsecops
+  title: Secret في تاريخ Git
+  area: DevSecOps
+  difficulty: 4
+  minutes: 35
+  concepts: [devsecops-secrets]
+  scenario: |
+    في `~/shop` repo صغير. حد عمل commit لمفتاح AWS، ومسحه في commit بعده وقال "اتحلت". المفتاح هنا مزيّف.
+  tasks:
+  - id: find
+    title: اكتب الـ commit hash الكامل اللي **دخّل** المفتاح في `~/leak_commit`
+    hints: ["الملف الحالي نضيف، فـ `grep` مش هيلاقي حاجة. دوّر في التاريخ.", "`git log -S'AKIA' --format=%H --reverse` بيعرض الـ commits اللي عدد مرات ظهور النص اتغير فيها."]
+  - id: purge
+    title: المفتاح يختفي من كل الـ commits اللي في الـ branches، والـ commits التانية تفضل موجودة
+    hints: ["محتاج تعيد كتابة التاريخ من عند الـ commit ده.", "`git filter-branch --tree-filter \"sed -i '/AKIA/d' config.ini 2>/dev/null || true\" -- --all`، وده كفاية للمعمل. في الشغل استخدم `git filter-repo`."]
+  - id: hook
+    title: "`pre-commit` hook يرفض أي commit فيه مفتاح على شكل `AKIA` + 16 حرف أو رقم"
+    hints: ["الملف `.git/hooks/pre-commit` لازم يكون executable ويرجع exit code غير صفر عشان يرفض.", "`git diff --cached -U0 | grep -qE '^\\+.*AKIA[0-9A-Z]{16}' && { echo blocked; exit 1; }` وبعدها `exit 0`."]
+  setup: |
+    export GIT_CONFIG_GLOBAL=~/.gitconfig
+    git config --global user.name student && git config --global user.email student@lab.local && git config --global init.defaultBranch main && git config --global advice.detachedHead false
+    mkdir ~/shop && cd ~/shop && git init -q
+    echo '# shop' > README.md; git add .; git commit -qm 'init'
+    printf '[app]\nport=8080\n' > config.ini; git add .; git commit -qm 'add config'
+    printf '[app]\nport=8080\naws_key=AKIAFAKEFAKEFAKE1234\n' > config.ini; git add .; git commit -qm 'fix upload'
+    echo 'print("shop")' > app.py; git add .; git commit -qm 'add app'
+    printf '[app]\nport=8080\n' > config.ini; git add .; git commit -qm 'cleanup config'
+    echo 'ok' > healthz; git add .; git commit -qm 'add health file'
+    git log --format='%H %s' | awk '/fix upload/{print $1}' > /tmp/.ref
+  check: |
+    G = "cd ~/shop && "
+    @task("find")
+    def _():
+        got = read("leak_commit").strip(); want = open("/tmp/.ref").read().strip()
+        return got == want, "ده الـ commit الصح." if got == want else "ده مش الـ commit اللي دخّل المفتاح. اكتب الـ hash الكامل قبل إعادة كتابة التاريخ."
+    @task("purge")
+    def _():
+        _, hits = sh(G + "git log --branches -p --format=%H | grep -c AKIAFAKE")
+        _, subj = sh(G + "git log main --format=%s")
+        need = {"init", "add config", "add app", "add health file"}
+        if need - set(subj.splitlines()): return False, "فيه commits سليمة ضاعت: " + ", ".join(need - set(subj.splitlines()))
+        return hits.splitlines()[-1] == "0", "مفيش أثر للمفتاح في الـ branches." if hits.splitlines()[-1] == "0" else "المفتاح لسه ظاهر في التاريخ."
+    @task("hook")
+    def _():
+        T = "rm -rf /tmp/hk && git clone -q ~/shop /tmp/hk && cp -p ~/shop/.git/hooks/pre-commit /tmp/hk/.git/hooks/ && cd /tmp/hk && git config user.name t && git config user.email t@t && "
+        a, _ = sh(T + "echo 'k=AKIAZZZZZZZZZZZZ9999' > k.txt && git add k.txt && git commit -qm bad")
+        b, o = sh(T + "echo 'hello' > ok.txt && git add ok.txt && git commit -qm good")
+        if a == 0: return False, "الـ hook سمح بـ commit فيه مفتاح، أو مش executable."
+        return b == 0, "بيرفض المفتاح وبيسمح بالـ commit العادي." if b == 0 else "الـ hook بيرفض كل الـ commits، أو الملف مش موجود."
+  debrief: |
+    إعادة كتابة التاريخ تنضيف، مش إصلاح. أول خطوة دايمًا هي **إلغاء المفتاح (revoke) وإصدار غيره**، لأن أي حد عمل clone أو fork معاه نسخة. كمان الـ hook المحلي بيتخطّى بـ `--no-verify`، فلازم نفس الفحص يشتغل في الـ CI وفي push protection على GitHub.

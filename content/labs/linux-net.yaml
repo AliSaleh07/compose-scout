@@ -1,0 +1,179 @@
+labs:
+- slug: linux-deleted-log
+  track: linux
+  title: الديسك مليان والملف مش باين
+  area: Linux
+  difficulty: 3
+  minutes: 25
+  concepts: [linux-fd, linux-process]
+  scenario: |
+    الساعة 3 الفجر. الـ alert بيقول إن الديسك بيتملى، وزميلك مسح `app.log` من شوية عشان يفضّي مساحة. `ls` مش شايف الملف، بس المساحة مرجعتش، والـ service لسه شغالة.
+
+    الـ service شغالة تحت المستخدم بتاعك، وملفاتها في `~/svc`. في الـ log سطر فيه كلمة `INCIDENT_ID`، والفريق محتاجه قبل ما أي حد يعمل restart.
+  tasks:
+  - id: find-pid
+    title: اكتب الـ PID بتاع الـ process اللي ماسكة الملف الممسوح في `~/answer_pid`
+    hints:
+    - الـ inode مبيتحررش طول ما فيه file descriptor مفتوح عليه. مين بيعرض الـ fds بتاعة كل process؟
+    - "كل process ليها مجلد `/proc/<PID>/fd` فيه symlinks. الملف الممسوح بيظهر جنبه `(deleted)`."
+    - "جرّب: `ls -l /proc/[0-9]*/fd 2>/dev/null | grep deleted`، وبعدها حدد الـ PID."
+  - id: recover
+    title: استرجع محتوى الـ log كامل في `~/recovered.log`
+    hints:
+    - الـ symlink اللي في `/proc/<PID>/fd` بيفتح نفس الـ inode حتى لو الاسم اتمسح.
+    - "`cp /proc/<PID>/fd/<N> ~/recovered.log`"
+  - id: release
+    title: حرّر المساحة من غير ما تقفل الـ service
+    hints:
+    - المطلوب إن حجم الملف المفتوح يبقى صفر، والـ process تفضل عايشة.
+    - "الكتابة على نفس الـ fd path بتعمل truncate: `: > /proc/<PID>/fd/<N>`"
+  setup: |
+    mkdir -p ~/svc && cd ~/svc
+    cat > service.py <<'PY'
+    import time
+    f = open("/home/student/svc/app.log", "a", buffering=1)
+    for i in range(4000):
+        f.write(f"2026-12-20T02:{i//100:02d}:{i%60:02d}Z level=info msg=request id={i}\n")
+    f.write("2026-12-20T02:59:59Z level=error INCIDENT_ID=INC-7741 msg=payment worker stuck\n")
+    while True:
+        time.sleep(60)
+    PY
+    nohup python3 service.py >/dev/null 2>&1 &
+    for i in $(seq 50); do grep -q INC-7741 app.log 2>/dev/null && break; sleep 0.1; done
+    rm app.log
+  check: |
+    def holder():
+        for p in filter(str.isdigit, os.listdir("/proc")):
+            try:
+                if "service.py" not in open(f"/proc/{p}/cmdline").read(): continue
+                for n in os.listdir(f"/proc/{p}/fd"):
+                    if os.readlink(f"/proc/{p}/fd/{n}").startswith(H + "/svc/app.log"): return p, n
+            except OSError: pass
+        return None, None
+    pid, fd = holder()
+    @task("find-pid")
+    def _():
+        got = read("answer_pid").strip()
+        if not pid: return False, "الـ service نفسها وقفت. اعمل reset وابدأ من الأول."
+        return got == pid, "ده الـ PID الصح." if got == pid else f"كتبت {got!r}، وده مش الـ process اللي ماسكة الملف."
+    @task("recover")
+    def _():
+        t = read("recovered.log")
+        ok = "INC-7741" in t and t.count("\n") > 4000
+        return ok, "الـ log رجع كامل." if ok else "الملف ناقص، أو مفيهوش سطر الـ INCIDENT_ID."
+    @task("release")
+    def _():
+        if not pid: return False, "الـ service وقفت. المطلوب تحرير المساحة وهي شغالة."
+        size = os.stat(f"/proc/{pid}/fd/{fd}").st_size
+        return size == 0, "المساحة رجعت والـ service لسه شغالة." if size == 0 else f"الملف المفتوح لسه واخد {size} bytes."
+  debrief: |
+    `rm` بيمسح الاسم من الـ directory، والـ inode بيفضل موجود لحد ما الـ link count **والـ** open file descriptors يوصلوا لصفر. عشان كده `df` بيقول مليان و`du` مش لاقي حاجة.
+
+    الحل الدائم هو `logrotate` بـ `copytruncate`، أو إن التطبيق يعيد فتح الملف لما يستقبل signal. في الـ containers الأحسن إن التطبيق يكتب على stdout، والـ log driver هو اللي يدوّر الملفات.
+- slug: linux-permissions-triage
+  track: linux
+  title: صلاحيات deploy اتلخبطت
+  area: Linux
+  difficulty: 2
+  minutes: 20
+  concepts: [linux-permissions]
+  scenario: |
+    حد شغّل `chmod -R 777` على مجلد التطبيق `~/app` عشان "يحل" مشكلة. رجّع أقل صلاحيات تخلّي التطبيق يشتغل، من غير ما تستخدم `chmod -R` بنفس الرقم على كل حاجة.
+  tasks:
+  - id: secret
+    title: "`config/.env` يقراه ويكتبه صاحبه بس"
+    hints: [كام bit محتاجهم للـ owner لو هيقرا ويكتب بس؟, "`chmod 600 ~/app/config/.env`"]
+  - id: script
+    title: "`bin/deploy.sh` يشغّله الـ owner والـ group، والـ others مالهمش أي صلاحية"
+    hints: [الـ script بيحتاج read مع execute عشان الـ interpreter يقراه., "`chmod 750 ~/app/bin/deploy.sh`"]
+  - id: dirs
+    title: الـ directories كلها يعدّي منها الـ owner والـ group بس
+    hints: ["معنى `x` على directory هو المرور (traverse)، ومن غيره مفيش وصول للي جواه حتى لو الملف 777.", "`find ~/app -type d -exec chmod 750 {} +`"]
+  - id: files
+    title: مفيش ملف عادي جوه `~/app` يقدر الـ others يكتبوا فيه، ومفيش data file عليه execute
+    hints: ["`find ~/app -type f -perm /002` بيلاقي الـ world-writable.", "`find ~/app/data ~/app/config -type f -perm /111` بيلاقي الـ execute الزيادة."]
+  setup: |
+    mkdir -p ~/app/{bin,config,data/uploads}
+    echo 'DB_PASSWORD=not-a-real-password' > ~/app/config/.env
+    echo 'port: 8080' > ~/app/config/app.yaml
+    printf '#!/usr/bin/env bash\necho deploying\n' > ~/app/bin/deploy.sh
+    for i in 1 2 3; do echo "row $i" > ~/app/data/uploads/f$i.csv; done
+    chmod -R 777 ~/app
+  check: |
+    mode = lambda p: stat.S_IMODE(os.stat(os.path.join(H, p)).st_mode)
+    walk = lambda: ((r, d, f) for r, d, f in os.walk(H + "/app"))
+    @task("secret")
+    def _():
+        m = mode("app/config/.env"); return m == 0o600, f"الصلاحية دلوقتي {m:o}."
+    @task("script")
+    def _():
+        m = mode("app/bin/deploy.sh"); return m == 0o750, f"الصلاحية دلوقتي {m:o}."
+    @task("dirs")
+    def _():
+        bad = [r for r, _, _ in walk() if mode(r) != 0o750]
+        return not bad, "كل الـ directories 750." if not bad else "محتاجة مراجعة: " + ", ".join(x.replace(H, "~") for x in bad[:4])
+    @task("files")
+    def _():
+        bad = []
+        for r, _, fs in walk():
+            for f in fs:
+                p = os.path.join(r, f); m = mode(p)
+                if m & 0o002 or (m & 0o111 and not p.endswith(".sh")): bad.append(f"{p.replace(H, '~')} ({m:o})")
+        return not bad, "الملفات كلها مظبوطة." if not bad else "محتاجة مراجعة: " + ", ".join(bad[:4])
+  debrief: |
+    `777` معناها إن أي process مخترقة على السيرفر تقدر تعدّل `deploy.sh`، وتستنى حد عنده صلاحيات أعلى يشغّله. الملفات والـ directories محتاجين أرقام مختلفة، لأن معنى `x` مختلف بينهم.
+- slug: net-refused
+  track: networking
+  title: Connection refused والـ service شغالة
+  area: Networking
+  difficulty: 2
+  minutes: 20
+  concepts: [net-sockets, net-troubleshoot]
+  scenario: |
+    الـ monitoring بيقول إن `http://127.0.0.1:8080/health` بيرجع `Connection refused`. زميلك متأكد إن الـ service شغالة لأنها ظاهرة في `ps`.
+
+    ملفات الـ service في `~/svc`: الإعدادات في `app.conf`، والتشغيل بـ `./start.sh`، والإيقاف بـ `./stop.sh`.
+  tasks:
+  - id: actual
+    title: اكتب الـ address والـ port اللي الـ service سامعة عليهم فعلًا في `~/listening` بالشكل `ip:port`
+    hints: [مين بيوريك الـ listening sockets؟ متصدقش ملف الـ config، صدّق الـ kernel., "`ss -ltnp`"]
+  - id: healthy
+    title: خلّي `http://127.0.0.1:8080/health` يرجع 200
+    hints: [قارن ناتج `ss` بالعنوان اللي الـ monitoring بيسأل عليه., "عدّل الـ BIND والـ PORT في `app.conf`، وبعدها stop وstart. الـ process مبتقراش الملف غير وهي بتبدأ."]
+  - id: exposure
+    title: الـ service تفضل على loopback، مش على كل الـ interfaces
+    hints: ["`0.0.0.0` هتحل العَرَض وتفتح الـ port لأي حد يوصل للجهاز."]
+  setup: |
+    mkdir -p ~/svc && cd ~/svc
+    printf 'BIND=127.0.0.2\nPORT=8008\n' > app.conf
+    cat > app.py <<'PY'
+    import http.server
+    cfg = dict(l.strip().split("=", 1) for l in open("/home/student/svc/app.conf") if "=" in l)
+    class Hd(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200 if self.path == "/health" else 404); self.end_headers(); self.wfile.write(b"ok\n")
+        def log_message(self, *a): pass
+    http.server.ThreadingHTTPServer((cfg["BIND"], int(cfg["PORT"])), Hd).serve_forever()
+    PY
+    printf '#!/usr/bin/env bash\ncd ~/svc && nohup python3 app.py >/tmp/svc.log 2>&1 &\nsleep 0.6\n' > start.sh
+    printf '#!/usr/bin/env bash\npkill -f "python3 app.py"\nsleep 0.3\n' > stop.sh
+    chmod +x start.sh stop.sh && ./start.sh
+  check: |
+    @task("actual")
+    def _():
+        got = read("listening").strip()
+        return got == "127.0.0.2:8008", "ده العنوان اللي كانت سامعة عليه قبل الإصلاح." if got == "127.0.0.2:8008" else f"كتبت {got!r}. المطلوب العنوان قبل الإصلاح."
+    @task("healthy")
+    def _():
+        c, o = sh("curl -s -m 3 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/health")
+        return o == "200", "رجع 200." if o == "200" else f"curl رجّع {o or 'no response'} بـ exit code {c}."
+    @task("exposure")
+    def _():
+        _, o = sh("ss -Hltn | awk '{print $4}'")
+        l = [x for x in o.split() if x.endswith(":8080")]
+        ok = bool(l) and all(x.startswith("127.") for x in l)
+        return ok, "سامعة على loopback بس." if ok else "الـ sockets على 8080: " + (", ".join(l) or "مفيش")
+  debrief: |
+    `refused` معناها إن الـ packet وصل، والـ kernel رد بـ `RST` لأن مفيش socket سامع على الـ (address, port) ده. الـ socket بيتعرف بالاتنين مع بعض: `127.0.0.2:8008` غير `127.0.0.1:8080`.
+
+    ده نفس السبب اللي بيخلي container شغال ومش بيرد لما التطبيق جواه يعمل bind على `127.0.0.1` بدل `0.0.0.0`.
