@@ -96,8 +96,8 @@ def answer(slug: str, body: Answer, source: str = "lesson", user: User = Depends
     q = by_slug(db, Question, slug)
     # Block using the practice endpoint to peek at answers during a running exam.
     open_exams = db.scalars(select(Exam).where(Exam.user_id == user.id, Exam.submitted_at.is_(None)))
-    if any(slug in e.question_slugs and (e.deadline is None or e.deadline > now()) for e in open_exams):
-        raise HTTPException(409, "السؤال ده في امتحان مفتوح دلوقتي. سلّم الامتحان الأول.")
+    if e := next((e for e in open_exams if slug in e.question_slugs and (e.deadline is None or e.deadline > now())), None):
+        raise HTTPException(409, f"السؤال ده في امتحان مفتوح ({e.title}). سلّمه من صفحة الامتحانات وارجع هنا.")
     if body.value in (None, "", []):
         raise HTTPException(422, "اكتب أو اختار إجابة الأول.")
     if isinstance(body.value, str) and len(body.value) > 4000:

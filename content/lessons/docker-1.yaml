@@ -86,17 +86,17 @@ lessons:
     text: |
       عندك سيرفر عليه 5 containers. واحد فيهم فيه memory leak. من غير حدود، الـ kernel هيختار process يقتلها لما الذاكرة تخلص، وممكن تكون الـ database مش التطبيق البايظ.
 
-      الـ **cgroup** (control group) هو تجميعة processes عليها حساب وحدود: ذاكرة وCPU وعدد processes وI/O. Docker بيعمل cgroup لكل container، والـ flags زي `--memory` بتكتب أرقام في ملفات.
+      الـ **cgroup** (control group) هو تجميعة processes عليها حساب وحدود للذاكرة والـ CPU وعدد الـ processes والـ I/O بتاع الديسك. Docker بيعمل cgroup لكل container، والـ flags زي `--memory` بتكتب أرقام في ملفات.
   - type: diagram
     title: لما الـ container يعدّي حد الذاكرة
-    width: 740
-    height: 250
+    width: 800
+    height: 290
     nodes:
-    - {id: app, label: التطبيق, sub: malloc, x: 20, y: 90, w: 120, detail: "طلب الذاكرة نفسه مش بيتحسب. اللي بيتحسب هو لما الصفحة تتلمس فعلًا."}
-    - {id: cg, label: cgroup, sub: memory.max, x: 200, y: 90, w: 140, kind: store, detail: "`memory.current` هو المستهلك دلوقتي، و`memory.max` هو الحد."}
-    - {id: rc, label: reclaim, sub: page cache, x: 400, y: 20, w: 140, detail: "الـ kernel بيحاول الأول يفضّي page cache بتاع نفس الـ cgroup. ده بيبان بطء قبل ما يبان موت."}
-    - {id: oom, label: OOM killer, sub: جوه الـ cgroup, x: 400, y: 165, w: 140, detail: "بيختار process من نفس الـ cgroup بس. باقي السيرفر مش بيتأثر."}
-    - {id: ex, label: exit 137, sub: 128 + 9, x: 600, y: 165, w: 120, kind: actor, detail: "9 هو رقم SIGKILL. التطبيق مبيقدرش يمسكه أو ينضف وراه."}
+    - {id: app, label: التطبيق, sub: malloc, x: 20, y: 112, w: 120, detail: "طلب الذاكرة نفسه مش بيتحسب. اللي بيتحسب هو لما الصفحة تتلمس فعلًا."}
+    - {id: cg, label: cgroup, sub: memory.max, x: 200, y: 112, w: 140, kind: store, detail: "`memory.current` هو المستهلك دلوقتي، و`memory.max` هو الحد."}
+    - {id: rc, label: reclaim, sub: page cache, x: 470, y: 15, w: 140, detail: "الـ kernel بيحاول الأول يفضّي page cache بتاع نفس الـ cgroup. ده بيبان بطء قبل ما يبان موت."}
+    - {id: oom, label: OOM killer, sub: جوه الـ cgroup, x: 470, y: 210, w: 140, detail: "بيختار process من نفس الـ cgroup بس. باقي السيرفر مش بيتأثر."}
+    - {id: ex, label: exit 137, sub: 128 + 9, x: 670, y: 210, w: 120, kind: actor, detail: "9 هو رقم SIGKILL. التطبيق مبيقدرش يمسكه أو ينضف وراه."}
     edges: [{a: app, b: cg, label: page fault}, {a: cg, b: rc, label: قرب من الحد}, {a: cg, b: oom, label: مفيش حاجة تتفضّى}, {a: oom, b: ex, label: SIGKILL}]
     frames:
     - {text: كل صفحة ذاكرة بتتلمس بتتحسب على الـ cgroup., nodes: [app, cg], edges: [0]}

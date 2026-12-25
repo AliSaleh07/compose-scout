@@ -51,15 +51,18 @@ if health["labs"]["enabled"]:
     assert len(c["results"]) == 3 and not any(x["ok"] for x in c["results"][:2])
     call(f"/api/labs/sessions/{s['id']}/stop", "POST", want=204)
     step("lab starts, is graded, and stops")
+original = call("/api/auth/me")[0]["name"]
+call("/api/auth/me", "PATCH", {"name": original + " (smoke)"})
 subprocess.run(["docker", "compose", "exec", "-T", "backup", "sh", "/backup-loop.sh", "once"], check=True)
 step("backup")
 if "--restore" in sys.argv or os.environ.get("CI"):
-    call("/api/auth/me", "PATCH", {"name": "before restore"})
+    call("/api/auth/me", "PATCH", {"name": "changed after backup"})
     dump = sorted(glob.glob("backups/db-*.dump"))[-1] if os.access("backups", os.R_OK) else subprocess.check_output("sudo ls backups | grep ^db- | tail -1", shell=True, text=True).strip()
     if os.access("backups", os.R_OK) and not os.access(dump, os.R_OK):
         subprocess.run(["sudo", "chmod", "-R", "a+rX", "backups"], check=True)
     subprocess.run(["ops/restore.sh", dump, "--yes"], check=True)
     token = call("/api/auth/login", "POST", {"email": env["ADMIN_EMAIL"], "password": env["ADMIN_PASSWORD"]})[0]["access_token"]
-    assert call("/api/auth/me")[0]["name"] == "", "restore did not bring the old data back"
+    assert call("/api/auth/me")[0]["name"] == original + " (smoke)", "restore did not bring the old data back"
     step("restore")
+call("/api/auth/me", "PATCH", {"name": original})
 print("all good")

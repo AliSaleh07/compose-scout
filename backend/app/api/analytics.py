@@ -62,7 +62,7 @@ def dashboard(user: User = Depends(current_user), db: Session = Depends(get_db))
     if due:
         recs.append({"kind": "cards", "title": f"راجع {due} بطاقة مستحقة", "why": "ميعاد مراجعتها جه، والتأخير بيزوّد النسيان.", "to": "/flashcards"})
     for w in weak[:2]:
-        recs.append({"kind": "weak", "title": f"امتحان قصير على: {w['title']}", "why": f"درجتك فيه {round(w['score'] * 100)}% في {w['questions']} سؤال.", "to": f"/exams?concept={w['slug']}"})
+        recs.append({"kind": "weak", "title": f"امتحان قصير على: {w['title']}", "why": f"درجتك فيه {round(w['score'] * 100)}%، ومحتاج مراجعة.", "to": f"/exams?concept={w['slug']}"})
     for g in lab_gap[:2]:
         lab = next((l for l in labs if g["slug"] in l.concepts), None)
         if lab:

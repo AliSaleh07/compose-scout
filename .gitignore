@@ -7,3 +7,4 @@ dist/
 *.dump
 backups/
 .DS_Store
+e2e/node_modules/

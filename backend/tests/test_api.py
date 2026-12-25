@@ -51,7 +51,7 @@ def test_selecting_everything_does_not_pass():
 
 
 def test_every_published_lesson_is_complete():
-    asked = {q["lesson_slug"] for q in BUNDLE["questions"]}
+    asked = {q.get("lesson_slug") for q in BUNDLE["questions"]}
     for l in BUNDLE["lessons"]:
         kinds = {b["type"] for b in l["blocks"]}
         assert l["slug"] in asked and len(l["references"]) >= 2 and {"md", "table", "callout", "challenge"} <= kinds, l["slug"]
@@ -60,8 +60,12 @@ def test_every_published_lesson_is_complete():
 def test_every_track_has_lesson_questions_cards_and_concept_coverage():
     for t in BUNDLE["tracks"]:
         assert any(q["track"] == t["slug"] for q in BUNDLE["questions"]) and any(c["track"] == t["slug"] for c in BUNDLE["flashcards"])
-    used = {c for q in BUNDLE["questions"] for c in q["concepts"]}
-    assert {c["slug"] for c in BUNDLE["concepts"]} <= used
+
+
+def test_every_concept_has_enough_questions_to_be_mastered():
+    from app.mastery import MIN_ATTEMPTS
+    n = {c["slug"]: sum(c["slug"] in q["concepts"] for q in BUNDLE["questions"]) for c in BUNDLE["concepts"]}
+    assert not {k: v for k, v in n.items() if v < MIN_ATTEMPTS}
 
 
 # ---------- auth ----------

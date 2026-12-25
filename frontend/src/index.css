@@ -19,6 +19,7 @@
   :focus-visible { outline: 2px solid var(--copper); outline-offset: 2px; border-radius: 3px; }
   input, select, textarea { @apply bg-bg border border-line rounded px-3 py-2 text-ink w-full; font-size: 1rem; }
   code, pre, kbd { @apply font-mono; }
+  .grid > * { min-width: 0; } /* wide code scrolls inside its own box instead of widening the page */
 }
 @layer components {
   .btn { @apply inline-flex items-center justify-center gap-2 rounded px-4 min-h-11 font-medium border border-line text-ink no-underline whitespace-nowrap; }
@@ -45,3 +46,4 @@
 .flow { stroke-dasharray: 7 6; animation: flow .7s linear infinite; } @keyframes flow { to { stroke-dashoffset: -13; } }
 @media (prefers-reduced-motion: reduce) { .flow { animation: none; } * { transition: none !important; scroll-behavior: auto !important; } }
 .xterm { padding: .6rem; height: 100%; }
+.xterm, .xterm .xterm-viewport, .xterm .xterm-scrollable-element { background-color: var(--code) !important; }
