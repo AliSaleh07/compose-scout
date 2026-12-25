@@ -62,7 +62,7 @@ if "--restore" in sys.argv or os.environ.get("CI"):
         subprocess.run(["sudo", "chmod", "-R", "a+rX", "backups"], check=True)
     subprocess.run(["ops/restore.sh", dump, "--yes"], check=True)
     token = call("/api/auth/login", "POST", {"email": env["ADMIN_EMAIL"], "password": env["ADMIN_PASSWORD"]})[0]["access_token"]
-    assert call("/api/auth/me")[0]["name"] == original + " (smoke)", "restore did not bring the old data back"
+    assert call("/api/auth/me")[0]["name"] == (original + " (smoke)").strip(), "restore did not bring the old data back"
     step("restore")
 call("/api/auth/me", "PATCH", {"name": original})
 print("all good")
