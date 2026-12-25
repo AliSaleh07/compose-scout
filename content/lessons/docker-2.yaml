@@ -1,0 +1,322 @@
+lessons:
+- slug: build-cache-secrets
+  module: docker-images
+  chapter: الـ build
+  title: build سريع ومن غير أسرار جواه
+  summary: "ترتيب الـ cache، والـ multi-stage، وإزاي تستخدم secret وقت الـ build من غير ما يتخزن."
+  minutes: 35
+  status: published
+  concepts: [docker-build, docker-image-security]
+  blocks:
+  - type: md
+    text: |
+      الـ build عندك بياخد 6 دقايق مع كل تعديل سطر واحد. والـ image حجمها 1.4GB وفيها compiler وgit وملفات الاختبارات. المشكلتين سببهم واحد: ترتيب وتقسيم الـ Dockerfile.
+
+      **قاعدة الـ cache:** الـ builder بيمشي من فوق لتحت. أول instruction مدخلاتها اتغيرت بتلغي الـ cache بتاعها وبتاع **كل اللي بعدها**.
+  - type: compare
+    lang: dockerfile
+    before_title: كل تعديل بيعيد npm install
+    after_title: multi-stage بترتيب صح
+    before: |
+      FROM node:latest
+      WORKDIR /app
+      COPY . .
+      RUN npm install
+      RUN npm run build
+      CMD npm start
+    after: |
+      # syntax=docker/dockerfile:1
+      FROM node:22-alpine AS build
+      WORKDIR /app
+      COPY package.json package-lock.json ./
+      RUN npm ci
+      COPY . .
+      RUN npm run build && npm prune --omit=dev
+
+      FROM node:22-alpine
+      WORKDIR /app
+      COPY --from=build --chown=node:node /app/node_modules ./node_modules
+      COPY --from=build --chown=node:node /app/dist ./dist
+      USER node
+      CMD ["node", "dist/server.js"]
+    text: "الـ dependencies بتتغير قليل والكود بيتغير كتير، فاللي بيتغير قليل ييجي فوق. الـ image النهائية بتاخد من الـ stage الأولى المجلدين اللي محتاجاهم بس."
+  - type: diagram
+    title: إيه اللي بيوصل للـ image النهائية
+    width: 720
+    height: 230
+    nodes:
+    - {id: src, label: الكود, sub: build context, x: 20, y: 80, w: 130, kind: actor, detail: "كل اللي في المجلد ما عدا اللي في `.dockerignore`. من غيره الـ `.git` و`.env` بيدخلوا."}
+    - {id: b, label: stage build, sub: compiler + devDeps, x: 220, y: 80, w: 160, detail: "فيها كل الأدوات. مبتتنشرش، بس بتفضل في الـ build cache."}
+    - {id: f, label: stage النهائية, sub: runtime بس, x: 520, y: 80, w: 170, kind: store, detail: "الـ stage الأخيرة هي الـ image. أقل ملفات يعني أقل CVEs وأسرع pull."}
+    - {id: s, label: secret mount, sub: /run/secrets, x: 220, y: 175, w: 160, kind: boundary, detail: "موجود أثناء الـ RUN دي بس، ومبيتكتبش في أي layer."}
+    edges: [{a: src, b: b, label: COPY}, {a: b, b: f, label: "COPY --from"}, {a: s, b: b, label: RUN واحدة, dashed: true}]
+    frames:
+    - {text: الكود بيدخل stage فيها كل الأدوات., nodes: [src, b], edges: [0]}
+    - {text: الـ secret بيظهر أثناء RUN واحدة ويختفي., nodes: [s, b], edges: [2]}
+    - {text: الناتج بس هو اللي بيعدّي., nodes: [b, f], edges: [1]}
+  - type: code
+    lang: dockerfile
+    title: secret وقت الـ build
+    code: |
+      RUN --mount=type=secret,id=npm_token,env=NPM_TOKEN \
+          npm ci
+    notes:
+    - "`id=npm_token` بيطابق `--secret id=npm_token,src=./token.txt` في أمر الـ build."
+    - "`env=NPM_TOKEN` بيعرضه كـ environment variable للـ RUN دي. من غير `env` أو `target` بيبقى ملف في `/run/secrets/npm_token`."
+    - "بعد ما الـ RUN تخلص، الـ mount بيختفي ومفيش layer شايلاه."
+  - type: callout
+    tone: security
+    title: ARG مش مكان لـ secret
+    text: "توثيق Docker صريح: الـ build arguments والـ environment variables مش مناسبين للأسرار، لأنهم بيفضلوا في الـ image النهائية. `docker history --no-trunc` ممكن يعرضهم لأي حد معاه الـ image."
+  - type: table
+    title: اختيار الـ base image
+    head: [النوع, المميز, التمن]
+    rows:
+    - [debian slim, glibc وأدوات أساسية، وتوافق عالي, أكبر وفيها packages أكتر]
+    - [alpine, صغيرة جدًا, "musl بدل glibc: بعض الـ binaries الجاهزة مش هتشتغل"]
+    - [distroless, مفيش shell ولا package manager, الـ debugging محتاج طريقة تانية]
+    - [scratch, فاضية تمامًا, static binaries بس، ولازم تضيف CA certificates بنفسك]
+  - type: steps
+    title: راجع أي Dockerfile بالترتيب ده
+    items:
+    - {title: الـ base متثبتة؟, text: "tag محدد كحد أدنى، وdigest لو عايز build قابل للتكرار بالظبط."}
+    - {title: فيه .dockerignore؟, text: "على الأقل `.git` و`.env` و`node_modules`."}
+    - {title: ملفات الـ lock قبل الكود؟, text: لو لأ، الـ cache مش شغال لصالحك.}
+    - {title: الـ USER في الـ stage الأخيرة؟, text: "الـ USER في stage الـ build مبينتقلش للي بعدها."}
+    - {title: افحص الناتج, text: "دوّر على CVEs وأسرار في الـ image النهائية، مش في الكود بس.", code: "trivy image --scanners vuln,secret api:1.4.2"}
+  - type: challenge
+    title: "تحدي: قلّل للنص"
+    text: "خد image من مشروع عندك وقلّل حجمها 50% من غير ما تكسره. سجّل الحجم قبل وبعد كل خطوة، واكتب أنهي خطوة أثرت أكتر وليه."
+    hints: ["`docker history` هيقولك الحجم فين. ابدأ بأكبر layer."]
+  references:
+  - {title: "Docker docs: Build secrets", url: https://docs.docker.com/build/building/secrets/}
+  - {title: "Docker docs: Building best practices", url: https://docs.docker.com/build/building/best-practices/}
+  - {title: "Docker docs: Build cache", url: https://docs.docker.com/build/cache/}
+- slug: docker-networking
+  module: docker-running
+  chapter: الشبكة
+  title: "شبكات Docker: طريق الـ packet"
+  summary: "bridge وveth وNAT وDNS الداخلي، وليه localhost جوه الـ container مش الـ host."
+  minutes: 35
+  status: published
+  concepts: [docker-network]
+  blocks:
+  - type: md
+    text: |
+      أشهر خطأ في Compose: التطبيق بيتصل بـ `localhost:5432` وبيرجع `Connection refused`، والـ database شغالة قدامك.
+
+      افتكر الـ net namespace: كل container ليه **loopback خاص بيه**. `localhost` جوه الـ `app` هو الـ `app` نفسه. الـ `db` عنوانها اسمها: `db:5432`.
+  - type: diagram
+    title: طريق request من المتصفح للـ container
+    width: 760
+    height: 270
+    nodes:
+    - {id: cl, label: المتصفح, x: 15, y: 40, w: 110, kind: actor, detail: "بيتصل بـ IP السيرفر على port 8080."}
+    - {id: nat, label: DNAT, sub: "8080 → 172.20.0.3:80", x: 185, y: 40, w: 170, detail: "قاعدة firewall بيكتبها Docker مع `-p 8080:80`. بتغيّر العنوان **قبل** ما القواعد بتاعتك في INPUT تشوف الـ packet."}
+    - {id: br, label: br-xxxx, sub: Linux bridge, x: 410, y: 40, w: 140, detail: "switch وهمي على الـ host، واحد لكل شبكة."}
+    - {id: web, label: web, sub: 172.20.0.3, x: 610, y: 15, w: 130, kind: store, detail: "الـ `eth0` بتاعه طرف من veth pair، والطرف التاني متوصل بالـ bridge."}
+    - {id: db, label: db, sub: مفيش port منشور, x: 610, y: 110, w: 130, kind: store, detail: "الـ `web` يوصل لها بالاسم. الإنترنت لأ، لأن مفيش DNAT ليها."}
+    - {id: dns, label: DNS داخلي, sub: 127.0.0.11, x: 410, y: 190, w: 140, detail: "بيترجم أسماء الـ services لعناوين. شغال على الـ user-defined networks بس، ومش على الـ default bridge."}
+    edges: [{a: cl, b: nat}, {a: nat, b: br}, {a: br, b: web, label: veth}, {a: br, b: db, label: veth}, {a: web, b: dns, label: "db؟", dashed: true}]
+    frames:
+    - {text: "الـ packet بيوصل للـ host على 8080، والـ DNAT بيغيّر وجهته.", nodes: [cl, nat], edges: [0]}
+    - {text: "الـ bridge بيسلّمه للـ container عن طريق الـ veth.", nodes: [nat, br, web], edges: [1, 2]}
+    - {text: "الـ web بيسأل الـ DNS الداخلي عن db.", nodes: [web, dns], edges: [4]}
+    - {text: "وبيوصل لها جوه نفس الشبكة، من غير ما الـ port يتنشر.", nodes: [web, br, db], edges: [2, 3]}
+  - type: callout
+    tone: security
+    title: ufw مش هيحميك هنا
+    text: "الـ ports المنشورة بـ `-p` بتعدّي قبل قواعد `ufw` العادية. لو كتبت `-p 5432:5432` على VPS، الـ database مفتوحة للإنترنت حتى لو `ufw` بيقول deny. الحل: متنشرش الـ port أصلًا، أو اربطه بـ loopback: `-p 127.0.0.1:5432:5432`."
+  - type: table
+    title: "الـ default bridge والـ user-defined"
+    head: ["", default bridge, user-defined bridge]
+    rows:
+    - [الوصول بالاسم, لأ, أيوه]
+    - [مين بيدخلها, أي container من غير `--network`, اللي أنت حددته بس]
+    - [إضافة container شغال أو فصله, لأ, أيوه]
+    - [مناسبة للـ production, لأ, "أيوه، وCompose بيعمل واحدة تلقائي"]
+  - type: code
+    lang: yaml
+    title: "تقسيم الشبكات: الـ database مش شايفة الإنترنت"
+    code: |
+      services:
+        proxy:
+          image: nginx:1.28
+          ports: ["443:443"]
+          networks: [edge]
+        app:
+          image: ghcr.io/acme/api:1.4.2
+          networks: [edge, data]
+        db:
+          image: postgres:17
+          networks: [data]
+      networks:
+        edge:
+        data:
+          internal: true
+    notes:
+    - "`proxy` بس هو اللي ناشر port."
+    - "`app` على الشبكتين، فهو الجسر الوحيد بين الـ proxy والـ database."
+    - "`internal: true`: الشبكة دي ملهاش طريق للخارج. لو الـ db اتخترقت مش هتعرف تبعت البيانات بره مباشرة."
+  - type: terminal
+    title: تشخيص بالترتيب
+    steps:
+    - {cmd: docker compose exec app getent hosts db, out: "172.20.0.4     db", why: "الاسم بيترجم؟ لو لأ، يبقى الاتنين مش على نفس الشبكة."}
+    - {cmd: docker compose exec db ss -ltn, out: "LISTEN 0  244  127.0.0.1:5432  0.0.0.0:*", guess: "الناتج ده فيه المشكلة. شايفها؟", why: "الـ db سامعة على loopback بتاعها بس، فالـ packet من `app` هيترفض. لازم تسمع على `0.0.0.0` **جوه** الـ container. ده مش بيفتحها للإنترنت طول ما الـ port مش منشور."}
+  - type: challenge
+    title: "تحدي: اثبت المسار"
+    text: "على جهاز تجارب، شغّل container بـ `-p 8080:80`، وهات قاعدة الـ DNAT اللي Docker عملها، ووضّح كل جزء فيها."
+    hints: ["`sudo iptables -t nat -L DOCKER -n -v`، أو `sudo nft list ruleset` حسب الـ backend."]
+  references:
+  - {title: "Docker docs: Bridge network driver", url: https://docs.docker.com/engine/network/drivers/bridge/}
+  - {title: "Docker docs: Packet filtering and firewalls", url: https://docs.docker.com/engine/network/packet-filtering-firewalls/}
+- slug: pid1-signals-health
+  module: docker-running
+  chapter: دورة الحياة
+  title: "PID 1: ليه docker stop بياخد 10 ثواني"
+  summary: "signals وzombies وhealth checks، والفرق بين container شغال وتطبيق شغال."
+  minutes: 30
+  status: published
+  concepts: [docker-lifecycle]
+  blocks:
+  - type: md
+    text: |
+      `docker stop` بيبعت `SIGTERM` لـ PID 1، ويستنى 10 ثواني افتراضيًا، وبعدها يبعت `SIGKILL`. لو الـ stop عندك دايمًا بياخد 10 ثواني، يبقى الـ SIGTERM **مش بيوصل** أو محدش بيرد عليه. النتيجة: requests بتتقطع في النص وtransactions بتتلغي مع كل deploy.
+  - type: diagram
+    title: نفس الأمر بصيغتين
+    width: 740
+    height: 280
+    nodes:
+    - {id: d, label: docker stop, sub: SIGTERM, x: 20, y: 110, w: 130, kind: actor, detail: "بيتبعت لـ PID 1 جوه الـ container بس."}
+    - {id: sh, label: "PID 1: sh -c", sub: "CMD npm start", x: 230, y: 30, w: 160, detail: "الصيغة دي بتشغّل shell الأول. الـ shell مبيمررش الـ signal لأولاده."}
+    - {id: n1, label: "PID 7: node", sub: مش عارف حاجة, x: 480, y: 30, w: 150, kind: store, detail: "بيفضل شغال لحد SIGKILL بعد 10 ثواني."}
+    - {id: n2, label: "PID 1: node", sub: "CMD [\"node\", …]", x: 230, y: 190, w: 160, kind: store, detail: "بيستقبل SIGTERM بنفسه، بشرط إن الكود مسجّل handler ليه."}
+    - {id: ok, label: exit 0, sub: قفل نضيف, x: 480, y: 190, w: 150, detail: "بيوقف استقبال requests جديدة، ويخلّص اللي شغال، ويقفل الـ DB connections."}
+    edges: [{a: d, b: sh}, {a: sh, b: n1, label: مش بيتمرر, dashed: true}, {a: d, b: n2}, {a: n2, b: ok, label: handler}]
+    frames:
+    - {text: "shell form: الـ signal بيقف عند الـ shell.", nodes: [d, sh, n1], edges: [0, 1]}
+    - {text: "exec form: التطبيق نفسه هو PID 1.", nodes: [d, n2, ok], edges: [2, 3]}
+  - type: callout
+    tone: note
+    title: ليه PID 1 مميز؟
+    text: "الـ kernel مبيطبقش الـ default action بتاع SIGTERM على PID 1. لو التطبيق مسجّلش handler، الـ signal بيتجاهل. وكمان PID 1 مسؤول عن تنضيف الـ zombies. لو تطبيقك بيشغّل child processes، استخدم `init: true` في Compose أو `--init`."
+  - type: code
+    lang: yaml
+    title: health check بيقيس حاجة حقيقية
+    code: |
+      services:
+        app:
+          image: ghcr.io/acme/api:1.4.2
+          init: true
+          stop_grace_period: 30s
+          healthcheck:
+            test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/ready"]
+            interval: 10s
+            timeout: 3s
+            retries: 3
+            start_period: 20s
+    notes:
+    - "`init: true`: init صغير بيبقى PID 1، بيمرر الـ signals وينضف الـ zombies."
+    - "`stop_grace_period`: لو أطول request عندك 25 ثانية، الـ 10 الافتراضية مش كفاية."
+    - "`test` بصيغة CMD: من غير shell. الأداة لازم تكون موجودة جوه الـ image."
+    - "`start_period`: الفشل في الفترة دي مبيتحسبش، عشان التطبيقات اللي بتبدأ ببطء."
+  - type: table
+    title: "كام حالة لـ \"شغال\"؟"
+    head: [الحالة, معناها, مين بيعرف]
+    rows:
+    - [running, PID 1 لسه عايش, Docker]
+    - [healthy, الـ check رجّع 0, Docker لو عرّفت healthcheck]
+    - [ready, يقدر يخدم request دلوقتي, التطبيق نفسه]
+  - type: callout
+    tone: warn
+    title: unhealthy مبيعملش restart
+    text: "في Docker العادي وCompose، الـ `restart: unless-stopped` بيشتغل لما الـ process **تخرج**. container حالته `unhealthy` بيفضل شغال زي ما هو. الـ health بيفيد `depends_on: condition: service_healthy` والمراقبة. إعادة التشغيل التلقائي على الـ health ميزة في Swarm وKubernetes."
+  - type: terminal
+    title: قيس الـ shutdown
+    steps:
+    - {cmd: time docker stop api, out: "real    0m10.312s", why: "10 ثواني بالظبط: علامة إن SIGTERM ضاع."}
+    - {cmd: docker exec api cat /proc/1/cmdline | tr '\0' ' ', out: /bin/sh -c npm start, why: ده السبب. غيّرها لصيغة exec.}
+  - type: challenge
+    title: "تحدي: shutdown تحت ضغط"
+    text: "شغّل load بسيط على تطبيقك، واعمل `docker stop` في النص. احسب كام request فشل. صلّح لحد ما الرقم يبقى صفر، واكتب إيه اللي غيّرته."
+    hints: ["الـ handler لازم يوقف استقبال اتصالات جديدة الأول.", "لو فيه reverse proxy قدامه، لازم يعرف إن التطبيق خارج قبل ما يقفل."]
+  references:
+  - {title: "Docker docs: docker container stop", url: https://docs.docker.com/reference/cli/docker/container/stop/}
+  - {title: "Docker docs: Dockerfile HEALTHCHECK", url: https://docs.docker.com/reference/dockerfile/#healthcheck}
+- slug: compose-production
+  module: docker-running
+  chapter: production
+  title: Compose على سيرفر حقيقي
+  summary: "ترتيب التشغيل، والأسرار، والتحديث، والـ rollback، ومتى Compose مبيبقاش كفاية."
+  minutes: 35
+  status: published
+  concepts: [docker-lifecycle, docker-image-security]
+  blocks:
+  - type: md
+    text: |
+      `docker compose up -d` على VPS حل محترم لتطبيقات كتير. اللي بيفرّق بين stack هواة وstack production مش الأداة، هو إجابة أربع أسئلة: لو السيرفر عمل reboot؟ لو النسخة الجديدة بايظة؟ لو الديسك اتملى logs؟ لو حد قرا الـ compose file؟
+  - type: code
+    lang: yaml
+    title: compose.yaml
+    code: |
+      name: billing
+      services:
+        app:
+          image: ghcr.io/acme/api:${APP_VERSION:?set APP_VERSION}
+          restart: unless-stopped
+          read_only: true
+          tmpfs: [/tmp]
+          cap_drop: [ALL]
+          security_opt: ["no-new-privileges:true"]
+          secrets: [db_password]
+          depends_on:
+            db: {condition: service_healthy}
+          logging:
+            driver: json-file
+            options: {max-size: 10m, max-file: "3"}
+        db:
+          image: postgres:17.2
+          restart: unless-stopped
+          volumes: [pgdata:/var/lib/postgresql/data]
+          environment: {POSTGRES_PASSWORD_FILE: /run/secrets/db_password}
+          secrets: [db_password]
+          healthcheck:
+            test: ["CMD-SHELL", "pg_isready -U postgres"]
+            interval: 5s
+      secrets:
+        db_password: {file: ./secrets/db_password}
+      volumes:
+        pgdata:
+    notes:
+    - "`${APP_VERSION:?...}`: لو المتغير مش موجود الأمر بيقف، بدل ما ينزّل latest بالغلط."
+    - "`restart: unless-stopped`: بيرجع بعد reboot، إلا لو أنت وقفته بإيدك."
+    - "`condition: service_healthy`: من غيرها `depends_on` بيستنى الـ container يبدأ، مش الـ database تجهز."
+    - "`max-size`: الـ json-file من غير حد بيكبر لحد ما الديسك يتملى."
+    - "`secrets`: ملف في `/run/secrets`، مش environment variable بتظهر في `docker inspect`."
+  - type: steps
+    title: تحديث مع rollback
+    items:
+    - {title: backup الأول, text: لو النسخة فيها migration., code: "docker compose exec -T db pg_dump -U postgres -Fc billing > before.dump"}
+    - {title: نزّل من غير ما توقف, text: الـ pull بيحصل والقديم لسه شغال., code: "APP_VERSION=1.5.0 docker compose pull app"}
+    - {title: بدّل واستنى الـ health, text: "الـ `--wait` بيرجّع خطأ لو الـ service مبقتش healthy.", code: "APP_VERSION=1.5.0 docker compose up -d --wait app"}
+    - {title: لو فشل, text: "الرجوع هو نفس الأمر بالنسخة القديمة. ده شغال بس لو الـ migration متوافقة مع الكود القديم.", code: "APP_VERSION=1.4.2 docker compose up -d --wait app"}
+  - type: table
+    title: متى تسيب Compose
+    head: [المشكلة, Compose, محتاج orchestrator]
+    rows:
+    - [السيرفر نفسه وقع, كل حاجة وقعت, "بينقل الـ workload لجهاز تاني"]
+    - [تحديث من غير أي downtime, محتاج شغل يدوي, rolling update مدمج]
+    - [توسيع حسب الحمل, يدوي, autoscaling]
+    - [تطبيق واحد وفريق صغير, "**كفاية وأبسط**", تعقيد من غير مقابل]
+  - type: callout
+    tone: production
+    title: downtime صغير أحسن من تعقيد كبير
+    text: "الـ `up -d` بيوقف القديم ويشغّل الجديد، يعني ثواني downtime. قبل ما تنقل لـ Kubernetes عشان الثواني دي، اسأل: الـ SLO بتاعك بيسمح بيها؟ لو أيوه، وفّر على نفسك."
+  - type: challenge
+    title: "تحدي: يوم سيئ"
+    text: "خد أي stack عندك على جهاز تجارب، واعمل فيه: reboot، ونسخة image مش موجودة، وdb بتبدأ بعد 40 ثانية. سجّل اللي وقع واللي رجع لوحده."
+    hints: ["لمحاكاة db بطيئة، غيّر الـ entrypoint بـ `sleep 40` قبل التشغيل."]
+  references:
+  - {title: "Docker docs: Control startup order", url: https://docs.docker.com/compose/how-tos/startup-order/}
+  - {title: "Docker docs: Secrets in Compose", url: https://docs.docker.com/compose/how-tos/use-secrets/}
+  - {title: "Docker docs: Compose in production", url: https://docs.docker.com/compose/how-tos/production/}

@@ -1,0 +1,67 @@
+projects:
+- slug: p-hardened-stack
+  track: docker
+  title: Stack متقفّل من الـ build للتشغيل
+  brief: "خد تطبيق من عندك فيه API وdatabase (مثلًا TaskForge)، وانقله لـ stack يستحمل reboot وdeploy فاشل ومهاجم وصل لجوه الـ API."
+  requirements: ["الـ image النهائية من غير أدوات build، وبمستخدم غير root", "الـ database مش منشورة، وعلى شبكة internal", "كل container بـ cap_drop ALL وno-new-privileges وحدود ذاكرة وpids", "مفيش secret في الـ image أو في `docker inspect`", backup متجرّب بـ restore حقيقي]
+  milestones:
+  - {id: threat, title: ارسم وحدد المخاطر, text: "ارسم الـ containers والشبكات والـ volumes. اكتب 5 حاجات ممكن تحصل لو الـ API اتخترقت.", accept: ["الرسمة فيها كل port منشور", "كل خطر قدامه الطبقة اللي بتقلله"]}
+  - {id: image, title: ابني الـ image, text: "multi-stage وbase متثبتة و`.dockerignore`. سجّل الحجم وعدد الـ CVEs قبل وبعد.", accept: ["`docker history` من غير أسرار", "الحجم أقل من الأول بأرقام مكتوبة"]}
+  - {id: run, title: قفّل التشغيل, text: "compose فيه الشبكات والحدود والـ healthchecks. ادخل الـ container وحاول تكسره.", accept: ["`CapEff` بصفر", "كتابة على `/etc` بتفشل", الـ db مش بتوصل للإنترنت]}
+  - {id: ops, title: جرّب الأعطال, text: "نفّذ: reboot، وtag غلط، وdatabase بطيئة، وديسك مليان. اكتب اللي حصل.", accept: ["كل تجربة ليها وقت رجوع مقاس", rollback اتنفذ فعلًا]}
+  rubric: [{id: isolation, title: العزل, text: كل قيد مُثبت بأمر مش بكلام}, {id: secrets, title: الأسرار}, {id: recovery, title: الاسترجاع, text: restore اتجرّب}, {id: explain, title: التبرير, text: تقدر تدافع عن كل سطر في الـ compose}]
+- slug: p-secure-pipeline
+  track: devops
+  title: Pipeline من commit لـ VPS مع rollback
+  brief: "ابني CI/CD لـ repo من عندك: test ثم build ثم scan ثم deploy على VPS أو بيئة تجارب، برجوع تلقائي لو الـ health فشل."
+  requirements: [artifact واحد بالـ digest, "`permissions` قليلة، وactions متثبتة", الـ deploy وراه environment بموافقة, rollback في أمر واحد]
+  milestones:
+  - {id: ci, title: Test وbuild, text: "كل PR بيشغّل الاختبارات، والـ image بتتبني على main بس.", accept: ["PR باختبار فاشل مبيتعملوش merge"]}
+  - {id: scan, title: الفحص, text: "secret scan وimage scan. ابدأ بالتبليغ وبعدها امنع الجديد.", accept: [commit فيه مفتاح مزيّف بيترفض]}
+  - {id: deploy, title: النشر, text: "نشر بالـ digest مع انتظار الـ health. الـ SSH key بصلاحية أمر واحد بس.", accept: ["الـ key مبيفتحش shell"]}
+  - {id: break, title: اكسره, text: "انشر نسخة الـ health بتاعها بيفشل، واثبت إن القديمة رجعت لوحدها.", accept: [وقت العطل مقاس ومكتوب]}
+  rubric: [{id: repeat, title: التكرار, text: نفس الـ commit بيوصل لنفس النتيجة}, {id: security, title: أمان الـ runner}, {id: rollback, title: الرجوع}]
+- slug: p-aws-foundation
+  track: terraform
+  title: شبكة وهوية AWS بـ Terraform
+  brief: "VPC بـ public وprivate subnets، وتطبيق في الـ private بيقرا من S3 بـ role. كله كود، وبيتمسح بأمر واحد. اعمل Budget alert قبل أي apply."
+  requirements: [state بعيد ومقفول ومتشفّر, "مفيش access keys ولا port 22 مفتوح", "IMDSv2 إجباري", "الـ role بيقرا prefix واحد بس"]
+  milestones:
+  - {id: state, title: الـ backend والميزانية, text: "bucket للـ state بـ versioning وlocking، وBudget alert.", accept: [اتنين plan مع بعض وواحد فيهم اتمنع]}
+  - {id: net, title: الشبكة, text: "ارسم الـ CIDRs والـ routes قبل الكود.", accept: ["تقدر تشرح كل route في الجدول"]}
+  - {id: iam, title: الهوية, text: "role للـ EC2 وrole للـ CI بـ OIDC.", accept: [محاولة قراءة prefix تاني بترجع AccessDenied]}
+  - {id: destroy, title: امسح وارجع ابني, text: "destroy وبعدها apply من الصفر.", accept: ["البيئة رجعت من غير خطوة يدوية"]}
+  rubric: [{id: least, title: أقل صلاحية}, {id: cost, title: التكلفة, text: عارف كل بند بكام}, {id: rebuild, title: إعادة البناء}]
+- slug: p-observability
+  track: monitoring
+  title: SLO وalerts لتطبيق شغال
+  brief: "اختار تطبيق عندك، وعرّف SLO، وركّب metrics وlogs، وخلّي أول alert يوصلك قبل أول مستخدم يشتكي."
+  requirements: [SLI متقاس من عند الـ proxy, alert على burn rate بنافذتين, runbook لكل alert]
+  milestones:
+  - {id: sli, title: SLI وSLO, text: "اكتب التعريف بجملة واحدة، واحسب الـ budget بالدقايق.", accept: [رقم مبني على قياس أسبوع]}
+  - {id: alert, title: الـ alerts, text: "قاعدة fast burn وقاعدة slow burn.", accept: ["عطل متعمّد وصلّك alert، ووقت الاكتشاف مكتوب"]}
+  - {id: postmortem, title: Postmortem, text: "اكتب تقرير عن العطل المتعمّد: timeline وسبب وإجراءات.", accept: ["كل إجراء ليه صاحب وتاريخ"]}
+  rubric: [{id: signal, title: نسبة الـ alerts المفيدة}, {id: speed, title: وقت الاكتشاف}, {id: learn, title: جودة التقرير}]
+- slug: p-k8s-platform
+  track: kubernetes
+  title: نفس التطبيق على Kubernetes
+  brief: "انقل stack مشروع Docker لـ cluster محلي (kind)، بمستوى restricted وdefault-deny، واكتب هل النقل كان يستاهل."
+  requirements: [namespace عليه enforce restricted, NetworkPolicy بتقفل كل حاجة وتفتح المطلوب, rolling update من غير requests فاشلة]
+  milestones:
+  - {id: deploy, title: Workloads, text: "Deployment وService وprobes وresources.", accept: [مسح pod مبيوقفش الخدمة]}
+  - {id: secure, title: الأمان, text: "Pod Security وNetworkPolicy وRBAC.", accept: ["pod تجريبي مش قادر يوصل للـ db"]}
+  - {id: update, title: التحديث, text: "load مستمر أثناء rolling update.", accept: [صفر requests فاشلة]}
+  - {id: verdict, title: القرار, text: "ADR: تكسب إيه وتدفع إيه مقارنة بـ Compose.", accept: [شرط واضح يغيّر القرار]}
+  rubric: [{id: run, title: التشغيل}, {id: sec, title: الأمان}, {id: judge, title: الحكم الهندسي}]
+- slug: p-capstone
+  track: design
+  title: "Capstone: نظام production كامل"
+  brief: "من repo فاضي لنظام متصمم ومبني بـ Terraform، ومنشور بـ pipeline، ومتراقب، ومتأمّن، ومتجرّب عليه أعطال. المطلوب إنك تدافع عن كل قرار فيه."
+  requirements: ["ADR لكل قرار كبير", SLO متفق عليه من الأول, threat model مكتوب, game day بـ 3 أعطال على الأقل]
+  milestones:
+  - {id: design, title: وثيقة التصميم, text: "متطلبات بأرقام، ورسمة، وfailure modes، وتكلفة.", accept: [كل سهم مكتوب قدامه إيه اللي يحصل لو وقع]}
+  - {id: build, title: البناء, text: "الـ IaC والـ pipeline.", accept: [بيئة جديدة بأمر واحد]}
+  - {id: secure, title: الأمان, text: "نفّذ دفاعات الـ threat model واختبر 3 منها كمهاجم.", accept: [أثر كل محاولة ظاهر في الـ logs]}
+  - {id: gameday, title: Game day, text: "نفّذ الأعطال وقيس الاكتشاف والرجوع.", accept: [RTO وRPO مقاسين مش مقدّرين]}
+  - {id: defend, title: الدفاع, text: "عرض 15 دقيقة، وجاوب على: ليه مش أبسط من كده؟", accept: [بديل أبسط اترفض بسبب محدد]}
+  rubric: [{id: decisions, title: القرارات}, {id: reliability, title: الثبات}, {id: security, title: الأمان}, {id: simplicity, title: البساطة, text: مفيش مكوّن من غير سبب}]

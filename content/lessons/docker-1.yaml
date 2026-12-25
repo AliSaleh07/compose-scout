@@ -1,0 +1,286 @@
+lessons:
+- slug: container-is-a-process
+  module: docker-isolation
+  chapter: إيه هو الـ container
+  title: الـ container هو process
+  summary: "مفيش object اسمه container في الـ kernel. فيه process شايفة العالم بشكل مختلف، والسبب namespaces."
+  minutes: 35
+  status: published
+  concepts: [docker-namespaces]
+  blocks:
+  - type: md
+    text: |
+      أنت شغّلت `docker run nginx` كتير. السؤال: **إيه اللي اتخلق فعلًا على السيرفر؟**
+
+      مش جهاز صغير، ومش VM. اللي اتخلق هو process عادية على نفس الـ kernel بتاع الـ host. لو عملت `ps` على الـ host هتشوفها. الفرق إنها لما بتسأل الـ kernel "مين الـ processes اللي شغالة؟" أو "إيه الـ network interfaces؟" بتاخد إجابة محدودة.
+
+      الآلية اللي بتعمل الإجابة المحدودة دي اسمها **namespaces**.
+  - type: diagram
+    title: من أمر docker run لحد الـ process
+    width: 760
+    height: 300
+    nodes:
+    - {id: cli, label: docker CLI, sub: client, x: 20, y: 40, w: 130, kind: actor, detail: "بيحوّل الأمر لـ HTTP request على الـ Docker API. مبيشغّلش أي حاجة بنفسه."}
+    - {id: d, label: dockerd, sub: Docker API, x: 210, y: 40, w: 140, detail: "بيدير الـ images والـ networks والـ volumes، وبيطلب من containerd يشغّل الـ container. اللي يقدر يكلّم الـ socket بتاعه عنده فعليًا صلاحيات root على الـ host."}
+    - {id: c, label: containerd, sub: lifecycle, x: 410, y: 40, w: 140, detail: "بيدير دورة حياة الـ containers والـ snapshots، وبيشغّل shim لكل container."}
+    - {id: s, label: containerd-shim, sub: الأب, x: 600, y: 40, w: 145, detail: "بيفضل شغال كأب للـ container process. عشان كده containerd ممكن يعمل restart من غير ما الـ containers تقع."}
+    - {id: r, label: runc, sub: OCI runtime, x: 410, y: 200, w: 140, detail: "بيجهّز الـ namespaces والـ cgroup والـ rootfs والـ capabilities، وبعدها بيعمل exec للتطبيق ويخرج. runc مش موجود طول ما الـ container شغال."}
+    - {id: p, label: nginx, sub: process عادية, x: 600, y: 200, w: 145, kind: store, detail: "دي الـ container. PID على الـ host، وPID 1 جوه الـ namespace بتاعها."}
+    edges: [{a: cli, b: d, label: REST}, {a: d, b: c, label: gRPC}, {a: c, b: s}, {a: s, b: r, label: create}, {a: r, b: p, label: exec}, {a: s, b: p, label: parent, dashed: true}]
+    frames:
+    - {text: الـ CLI بيبعت طلب للـ daemon. لو الـ daemon واقف الأمر بيفشل هنا., nodes: [cli, d], edges: [0]}
+    - {text: dockerd بيسلّم التشغيل لـ containerd., nodes: [d, c], edges: [1]}
+    - {text: containerd بيشغّل shim مخصوص للـ container ده., nodes: [c, s], edges: [2]}
+    - {text: الـ shim بينادي runc، وrunc بيبني العزل وبعدها يتحول للتطبيق ويختفي., nodes: [s, r, p], edges: [3, 4]}
+    - {text: "النتيجة: process واحدة أبوها الـ shim. لا daemon ولا runc في طريقها.", nodes: [s, p], edges: [5]}
+  - type: table
+    title: كل namespace بيعزل سؤال واحد
+    head: [Namespace, السؤال اللي بيتغير, اللي بتلاحظه جوه الـ container]
+    rows:
+    - [pid, مين الـ processes اللي حواليّا؟, التطبيق شايف نفسه PID 1]
+    - [net, إيه الـ interfaces والـ ports؟, "`eth0` وloopback خاصين بيه"]
+    - [mnt, إيه الـ filesystem؟, "`/` مختلف تمامًا"]
+    - [uts, اسمي إيه؟, hostname مستقل]
+    - [ipc, مين بيشاركني shared memory؟, معزول عن الـ host]
+    - [user, أنا أنهي UID؟, "**مش مفعّل افتراضيًا في Docker**"]
+    - [cgroup, أنا فين في شجرة الـ cgroups؟, شايف نفسه في الـ root]
+  - type: callout
+    tone: security
+    title: السطر الأهم في الجدول
+    text: "الـ user namespace مش مفعّل افتراضيًا في Docker العادي (rootful). يعني UID 0 جوه الـ container هو **نفس** UID 0 على الـ host. اللي بيمنعه يعمل ضرر هو الـ capabilities والـ seccomp وباقي الطبقات، مش إنه root مزيّف. ده سبب قاعدة \"شغّل بمستخدم غير root\"."
+  - type: terminal
+    title: شوف بنفسك
+    steps:
+    - {cmd: docker run -d --name web nginx:1.28, why: "شغّلنا container في الخلفية."}
+    - {cmd: "docker inspect -f '{{.State.Pid}}' web", out: "48213", why: ده الـ PID على الـ host. الـ process موجودة فعلًا في الـ process table بتاع السيرفر.}
+    - {cmd: docker exec web cat /proc/1/comm, guess: "قبل ما تكشف: مين هيبقى PID 1 جوه الـ container؟", out: nginx, why: "نفس الـ process: رقمها 48213 بره و1 جوه. الـ PID namespace بيترجم الرقم."}
+    - {cmd: sudo readlink /proc/48213/ns/net /proc/1/ns/net, out: "net:[4026532841]\nnet:[4026531840]", why: رقمين inode مختلفين معناهم namespaces مختلفة. لو الرقم واحد يبقى مفيش عزل من النوع ده.}
+  - type: expand
+    title: طب إيه الفرق الحقيقي عن الـ VM؟
+    text: |
+      الـ VM ليها kernel خاص بيها فوق hypervisor. عشان تهرب منها لازم ثغرة في الـ hypervisor. الـ container بيشارك kernel الـ host، فأي ثغرة في الـ kernel ممكن توصلك للـ host كله.
+
+      ده السبب إن تشغيل كود مش موثوق (زي CI لناس غريبة) بيحتاج طبقة زيادة: gVisor أو microVM زي Firecracker.
+  - type: callout
+    tone: production
+    title: ليه ده بيفرق في production؟
+    text: "`docker exec` محتاج shell جوه الـ image. لو الـ image من نوع distroless، تقدر تدخل namespaces الـ container من الـ host بأدوات الـ host نفسها: `sudo nsenter -t <PID> -n ss -ltnp`. الأمر ده بيدخل الـ net namespace بس، وبيستخدم `ss` بتاع السيرفر."
+  - type: challenge
+    title: "تحدي: عزل بإيدك"
+    text: "على جهاز تجارب (مش الـ production)، استخدم `unshare` عشان تشغّل bash شايف نفسه PID 1 ومش شايف processes الـ host. اكتب بكلامك: ليه `ps` فضل يعرض processes الـ host في أول محاولة؟"
+    hints: ["`ps` بيقرا من `/proc`. الـ `/proc` القديم لسه متوصل.", "محتاج `--fork` و`--mount-proc` مع `--pid`. فكر ليه الـ fork ضروري."]
+  references:
+  - {title: "Docker docs: What is Docker / underlying technology", url: https://docs.docker.com/get-started/docker-overview/}
+  - {title: "man 7 namespaces", url: https://man7.org/linux/man-pages/man7/namespaces.7.html}
+  - {title: OCI Runtime Specification, url: https://github.com/opencontainers/runtime-spec}
+- slug: cgroups-limits
+  module: docker-isolation
+  chapter: حدود الموارد
+  title: "cgroups: مين ياكل قد إيه"
+  summary: "الـ namespaces بتحدد تشوف إيه، والـ cgroups بتحدد تستهلك قد إيه. وليه تطبيقك بيموت بـ exit code 137."
+  minutes: 30
+  status: published
+  concepts: [docker-cgroups]
+  blocks:
+  - type: md
+    text: |
+      عندك سيرفر عليه 5 containers. واحد فيهم فيه memory leak. من غير حدود، الـ kernel هيختار process يقتلها لما الذاكرة تخلص، وممكن تكون الـ database مش التطبيق البايظ.
+
+      الـ **cgroup** (control group) هو تجميعة processes عليها حساب وحدود: ذاكرة وCPU وعدد processes وI/O. Docker بيعمل cgroup لكل container، والـ flags زي `--memory` بتكتب أرقام في ملفات.
+  - type: diagram
+    title: لما الـ container يعدّي حد الذاكرة
+    width: 740
+    height: 250
+    nodes:
+    - {id: app, label: التطبيق, sub: malloc, x: 20, y: 90, w: 120, detail: "طلب الذاكرة نفسه مش بيتحسب. اللي بيتحسب هو لما الصفحة تتلمس فعلًا."}
+    - {id: cg, label: cgroup, sub: memory.max, x: 200, y: 90, w: 140, kind: store, detail: "`memory.current` هو المستهلك دلوقتي، و`memory.max` هو الحد."}
+    - {id: rc, label: reclaim, sub: page cache, x: 400, y: 20, w: 140, detail: "الـ kernel بيحاول الأول يفضّي page cache بتاع نفس الـ cgroup. ده بيبان بطء قبل ما يبان موت."}
+    - {id: oom, label: OOM killer, sub: جوه الـ cgroup, x: 400, y: 165, w: 140, detail: "بيختار process من نفس الـ cgroup بس. باقي السيرفر مش بيتأثر."}
+    - {id: ex, label: exit 137, sub: 128 + 9, x: 600, y: 165, w: 120, kind: actor, detail: "9 هو رقم SIGKILL. التطبيق مبيقدرش يمسكه أو ينضف وراه."}
+    edges: [{a: app, b: cg, label: page fault}, {a: cg, b: rc, label: قرب من الحد}, {a: cg, b: oom, label: مفيش حاجة تتفضّى}, {a: oom, b: ex, label: SIGKILL}]
+    frames:
+    - {text: كل صفحة ذاكرة بتتلمس بتتحسب على الـ cgroup., nodes: [app, cg], edges: [0]}
+    - {text: "عند الحد، الـ kernel بيحاول يسترجع cache.", nodes: [cg, rc], edges: [1]}
+    - {text: "لو مكفاش، الـ OOM killer بيقتل process جوه الـ cgroup ده بس.", nodes: [cg, oom, ex], edges: [2, 3]}
+  - type: code
+    lang: yaml
+    title: compose.yaml
+    code: |
+      services:
+        api:
+          image: ghcr.io/acme/api:1.4.2
+          mem_limit: 512m
+          memswap_limit: 512m
+          cpus: 1.5
+          pids_limit: 200
+    notes:
+    - "`mem_limit`: بيكتب `memory.max`. لو اتعدّى يبقى OOM kill."
+    - "`memswap_limit` بنفس الرقم: مفيش swap. موت سريع وواضح أحسن من بطء غامض."
+    - "`cpus: 1.5`: بيكتب `cpu.max` = 150000 100000، يعني 150ms وقت CPU كل 100ms. لو خلصت، الـ processes بتستنى الفترة الجاية (throttling) ومبتموتش."
+    - "`pids_limit`: بيوقف الـ fork bomb عند 200."
+  - type: table
+    title: الذاكرة والـ CPU بيتصرفوا عكس بعض
+    head: [المورد, لو عدّيت الحد, اللي هتشوفه]
+    rows:
+    - [Memory, الـ process بتتقتل, "exit 137 و`OOMKilled: true`"]
+    - [CPU, الـ process بتتأخر, latency عالي والـ container شغال عادي]
+    - [PIDs, الـ fork بيفشل, "`Resource temporarily unavailable`"]
+  - type: terminal
+    title: تشخيص 137
+    steps:
+    - {cmd: "docker inspect -f '{{.State.ExitCode}} {{.State.OOMKilled}}' api", out: "137 true", why: "137 لوحده معناه SIGKILL. ممكن يكون `docker stop` فات عليه 10 ثواني. الـ `OOMKilled` هو اللي بيأكد السبب."}
+    - {cmd: docker run --rm -m 256m alpine free -m, guess: هيطلع 256 ولا ذاكرة السيرفر كله؟, out: "              total        used        free\nMem:           7976        1204        5310", why: "`free` بيقرا `/proc/meminfo`، وده مش متعزول. تطبيق بيحدد حجمه بناءً على الرقم ده هيموت."}
+    - {cmd: docker run --rm -m 256m alpine cat /sys/fs/cgroup/memory.max, out: "268435456", why: ده الرقم الحقيقي على cgroup v2.}
+  - type: callout
+    tone: production
+    title: runtimes بتغلط في الحساب
+    text: "الـ JVM الحديثة بتقرا حد الـ cgroup. حاجات تانية، زي عدد workers محسوب من عدد الـ CPUs، ممكن تقرا رقم الـ host. حدد `--workers` بإيدك في الـ containers."
+  - type: expand
+    title: cgroup v1 ولا v2؟
+    text: "v2 شجرة واحدة موحدة وملفات زي `memory.max` و`cpu.max`. v1 كان لكل مورد شجرة لوحده وملفات زي `memory.limit_in_bytes`. اعرف اللي عندك بـ `stat -fc %T /sys/fs/cgroup`: لو طلع `cgroup2fs` يبقى v2. Docker أعلن إن دعم v1 هيتشال مستقبلًا."
+  - type: challenge
+    title: "تحدي: فرّق بين نوعين من البطء"
+    text: "تطبيق حدّه `cpus: 0.5` والـ p99 latency عنده عالي، مع إن متوسط الـ CPU 30%. إزاي تثبت إن السبب throttling؟"
+    hints: ["المتوسط بيخبّي الدفعات. دوّر على عداد بيقول الـ cgroup اتوقف كام مرة.", "`cat /sys/fs/cgroup/cpu.stat` وبص على `nr_throttled` و`throttled_usec`."]
+  references:
+  - {title: "Docker docs: Resource constraints", url: https://docs.docker.com/engine/containers/resource_constraints/}
+  - {title: "Linux kernel: Control Group v2", url: https://docs.kernel.org/admin-guide/cgroup-v2.html}
+- slug: capabilities-seccomp
+  module: docker-isolation
+  chapter: تقليل الصلاحيات
+  title: root مش root
+  summary: "Capabilities وseccomp وno-new-privileges: الطبقات اللي واقفة بين container مخترق والـ host."
+  minutes: 35
+  status: published
+  concepts: [docker-capabilities]
+  blocks:
+  - type: md
+    text: |
+      من الدرس الأول: UID 0 جوه الـ container هو UID 0 على الـ host. يبقى ليه مبيقدرش يعمل `mount` أو يحمّل kernel module؟
+
+      لأن Linux قسّم قوة root لحتت اسمها **capabilities**، وDocker بيسيب منها مجموعة قليلة. وفوقها **seccomp**: فلتر بيرفض system calls كاملة، بغض النظر عن مين بيطلبها.
+  - type: diagram
+    title: رحلة system call واحد
+    width: 760
+    height: 200
+    nodes:
+    - {id: a, label: التطبيق, sub: "mount()", x: 15, y: 70, w: 115, kind: actor, detail: "أي حاجة بتأثر على النظام لازم تعدي من الـ kernel كـ system call."}
+    - {id: s, label: seccomp, sub: الـ syscall مسموح؟, x: 185, y: 70, w: 145, detail: "الـ profile الافتراضي allowlist: بيرفض أي حاجة مش مكتوبة. توثيق Docker بيقول إنه بيقفل حوالي 44 من أكتر من 300 system call."}
+    - {id: c, label: capability, sub: "معاك CAP_SYS_ADMIN؟", x: 385, y: 70, w: 160, detail: "`mount` محتاج `CAP_SYS_ADMIN`، ودي مش من المجموعة الافتراضية."}
+    - {id: l, label: LSM, sub: AppArmor / SELinux, x: 600, y: 70, w: 145, detail: "سياسة إجبارية على مستوى الـ paths أو الـ labels. على Ubuntu الـ profile الافتراضي اسمه docker-default."}
+    edges: [{a: a, b: s}, {a: s, b: c, label: مسموح}, {a: c, b: l, label: معاك}]
+    frames:
+    - {text: "seccomp بيتفحص الأول. لو الـ syscall مش في الـ allowlist بيرجع خطأ فورًا.", nodes: [a, s], edges: [0]}
+    - {text: "بعدها الـ kernel بيسأل عن الـ capability.", nodes: [s, c], edges: [1]}
+    - {text: "وآخر طبقة هي الـ LSM. الطبقات مستقلة: وقوع واحدة مش بيفتح الباقي.", nodes: [c, l], edges: [2]}
+  - type: compare
+    lang: bash
+    before_title: الافتراضي
+    after_title: متقفّل
+    before: |
+      docker run -d api:1.4.2
+    after: |
+      docker run -d \
+        --user 10001:10001 \
+        --cap-drop ALL \
+        --security-opt no-new-privileges:true \
+        --read-only --tmpfs /tmp \
+        api:1.4.2
+    text: "`--cap-drop ALL` وبعدها رجّع اللي محتاجه بس بـ `--cap-add`. `no-new-privileges` بيمنع أي setuid binary يرفع الصلاحيات. `--read-only` بيمنع المهاجم يكتب أدواته على الـ filesystem."
+  - type: table
+    title: أخطر flags
+    head: [الـ flag, معناه الحقيقي]
+    rows:
+    - ["`--privileged`", "كل الـ capabilities، وكل الـ devices، ومن غير seccomp ولا AppArmor. عمليًا root على الـ host."]
+    - ["`-v /var/run/docker.sock:/var/run/docker.sock`", "اللي جوه يقدر يشغّل container جديد privileged. ده root على الـ host بخطوة زيادة."]
+    - ["`--cap-add SYS_ADMIN`", "capability واسعة جدًا. اعتبرها قريبة من privileged."]
+    - ["`--pid host`", "الـ container شايف processes الـ host كلها."]
+  - type: callout
+    tone: security
+    title: عن المنصة دي نفسها
+    text: "خدمة المعامل هنا بتستخدم الـ Docker socket، يعني ليها قوة root على الـ daemon اللي بتكلمه. عشان كده هي منفصلة عن الـ backend، ومبتقبلش اسم image أو mount من أي حد، ودليل النشر بيقترح تشغّلها على rootless Docker أو جهاز منفصل. لما تراجع نظام فيه socket mount، اسأل: مين يقدر يوصل للخدمة دي؟"
+  - type: terminal
+    title: اقرا القيود من الـ kernel
+    steps:
+    - {cmd: docker run --rm alpine grep CapEff /proc/1/status, out: "CapEff:\t00000000a80425fb", why: المجموعة الافتراضية مكتوبة كـ bitmask.}
+    - {cmd: capsh --decode=00000000a80425fb, out: "0x00000000a80425fb=cap_chown,cap_dac_override,cap_fowner,cap_fsetid,cap_kill,cap_setgid,cap_setuid,cap_setpcap,cap_net_bind_service,cap_net_raw,cap_sys_chroot,cap_mknod,cap_audit_write,cap_setfcap", why: "14 capability. معظم التطبيقات مش محتاجة ولا واحدة منهم."}
+    - {cmd: docker run --rm --cap-drop ALL alpine grep CapEff /proc/1/status, guess: القيمة هتبقى إيه؟, out: "CapEff:\t0000000000000000", why: "لسه UID 0، ومن غير أي قوة من بتوع root."}
+  - type: challenge
+    title: "تحدي: أقل مجموعة ممكنة"
+    text: "الـ image الرسمية بتاعة nginx بتبدأ root عشان تفتح port 80. شغّلها بـ `--cap-drop ALL`، واقرا الخطأ، ورجّع الـ capabilities واحدة واحدة لحد ما تشتغل. اكتب كل واحدة لازمة ليه."
+    hints: ["ابدأ بـ `docker logs`. رسالة الخطأ بتقول أنهي عملية اترفضت.", "بديل أحسن: image بتشتغل من الأول بمستخدم عادي وعلى port أعلى من 1024."]
+  references:
+  - {title: "Docker docs: Seccomp security profiles", url: https://docs.docker.com/engine/security/seccomp/}
+  - {title: "Docker docs: Security", url: https://docs.docker.com/engine/security/}
+  - {title: "man 7 capabilities", url: https://man7.org/linux/man-pages/man7/capabilities.7.html}
+- slug: overlayfs-layers
+  module: docker-images
+  chapter: التخزين
+  title: "الـ layers: إيه اللي بيتخزن فين"
+  summary: "OverlayFS وcopy-up وwhiteouts، وليه مسح ملف مبيصغّرش الـ image."
+  minutes: 30
+  status: published
+  concepts: [docker-overlay]
+  blocks:
+  - type: md
+    text: |
+      عندك image حجمها 1GB وشغّلت منها 10 containers. المستهلك مش 10GB. كلهم بيقروا من نفس الـ layers، وكل واحد ليه طبقة كتابة صغيرة خاصة بيه.
+
+      اللي بيدمج الطبقات دي في filesystem واحد هو **OverlayFS**.
+  - type: diagram
+    title: إزاي الـ container بيشوف filesystem واحد
+    width: 720
+    height: 330
+    nodes:
+    - {id: m, label: merged, sub: اللي التطبيق شايفه, x: 260, y: 15, w: 200, kind: actor, detail: "الـ mount point بتاع الـ container. لو نفس الملف في أكتر من طبقة، الأعلى بيكسب."}
+    - {id: u, label: upperdir, sub: قابلة للكتابة، بتاعة الـ container, x: 260, y: 110, w: 200, detail: "كل كتابة بتروح هنا. بتتمسح مع `docker rm`."}
+    - {id: l2, label: "lower: COPY app", sub: read-only, x: 260, y: 195, w: 200, kind: store, detail: "طبقة من الـ image، مشتركة بين كل الـ containers."}
+    - {id: l1, label: "lower: base image", sub: read-only, x: 260, y: 265, w: 200, kind: store, detail: "ممكن تكون مشتركة كمان بين images مختلفة من نفس الـ base."}
+    - {id: w, label: whiteout, sub: علامة مسح, x: 530, y: 110, w: 150, detail: "مسح ملف من طبقة تحت بيحط علامة في upperdir تخبّيه. الملف الأصلي لسه موجود وحجمه محسوب."}
+    - {id: cu, label: copy-up, sub: أول كتابة, x: 40, y: 150, w: 150, detail: "أول كتابة على ملف موجود تحت بتنسخ الملف **كله** لفوق، حتى لو غيّرت byte واحد. OverlayFS بيشتغل على مستوى الملف."}
+    edges: [{a: u, b: m}, {a: l2, b: u}, {a: l1, b: l2}, {a: l2, b: cu, label: نسخ, dashed: true}, {a: cu, b: u, dashed: true}, {a: w, b: u, label: بيخبّي, dashed: true}]
+    frames:
+    - {text: "القراءة: بيدوّر من فوق لتحت، وأول نسخة يلاقيها هي اللي بتظهر.", nodes: [m, u, l2, l1], edges: [0, 1, 2]}
+    - {text: "التعديل: الملف كله بيتنسخ لـ upperdir وبعدها يتعدّل.", nodes: [l2, cu, u], edges: [3, 4]}
+    - {text: "المسح: بيتحط whiteout، والملف الأصلي مبيتلمسش.", nodes: [w, u], edges: [5]}
+  - type: compare
+    lang: dockerfile
+    before_title: 3 layers، والملف لسه جوه
+    after_title: layer واحدة نضيفة
+    before: |
+      RUN curl -fsSLO https://example.com/tool.tar.gz
+      RUN tar xzf tool.tar.gz
+      RUN rm tool.tar.gz
+    after: |
+      RUN curl -fsSLO https://example.com/tool.tar.gz \
+       && tar xzf tool.tar.gz \
+       && rm tool.tar.gz
+    text: "كل `RUN` بتطلع layer مستقلة ومبتتغيرش بعد كده. الـ `rm` في layer تالتة بيضيف whiteout بس. نفس الكلام بالظبط على الأسرار: `COPY .env` وبعدها `RUN rm .env` بيسيب الملف جوه الـ image."
+  - type: terminal
+    title: شوف الطبقات
+    steps:
+    - {cmd: "docker history --format '{{.Size}}\\t{{.CreatedBy}}' api:1.4.2", out: "0B\tCMD [\"node\" \"dist/server.js\"]\n4.1MB\tCOPY /app/dist ./dist\n61MB\tCOPY /app/node_modules ./node_modules", why: بيوريك كل layer والأمر اللي عملها.}
+    - {cmd: docker diff web, out: "C /var\nC /var/cache\nA /var/cache/nginx/client_temp", why: "محتوى upperdir: ملف اتضاف (A) أو اتغير (C) أو اتمسح (D). مفيد جدًا في التحقيق بعد اختراق."}
+  - type: callout
+    tone: note
+    title: في Docker Engine 29 وما بعدها
+    text: "التثبيت الجديد بيستخدم الـ containerd image store مع snapshotter اسمه `overlayfs` بدل الـ storage driver القديم `overlay2`. اللي عمل upgrade بيفضل على القديم لحد ما يغيّره بنفسه. الفكرة واحدة، والمسارات على الديسك مختلفة، فمتعتمدش على `/var/lib/docker/overlay2` في scripts."
+  - type: table
+    title: البيانات تتحط فين؟
+    head: [المكان, بيفضل بعد docker rm؟, يناسب]
+    rows:
+    - [الطبقة القابلة للكتابة, لأ, "ملفات مؤقتة قليلة"]
+    - [Volume, أيوه, "databases وأي state"]
+    - [Bind mount, "أيوه، على الـ host", "ملفات config، ويفضل `:ro`"]
+    - [tmpfs, "لأ، في الذاكرة", "أسرار وملفات مؤقتة مع `--read-only`"]
+  - type: callout
+    tone: production
+    title: الـ database مكانها volume
+    text: "ملف database حجمه 5GB في طبقة الـ image هيتنسخ كله مع أول تعديل. والبيانات في upperdir بتضيع مع `docker rm`. الـ volumes بتتخطى OverlayFS خالص."
+  - type: challenge
+    title: "تحدي: استرجع ملف ممسوح"
+    text: "اعمل image فيها `COPY secret.txt .` وبعدها `RUN rm secret.txt`. استخرج محتوى الملف من الـ image من غير ما تشغّل container."
+    hints: ["`docker save` بيطلعلك الـ image كـ tar.", "جوه الـ tar كل layer هي tar كمان. دوّر على اللي فيها الملف."]
+  references:
+  - {title: "Docker docs: OverlayFS storage driver", url: https://docs.docker.com/engine/storage/drivers/overlayfs-driver/}
+  - {title: "Docker docs: containerd image store", url: https://docs.docker.com/engine/storage/containerd/}

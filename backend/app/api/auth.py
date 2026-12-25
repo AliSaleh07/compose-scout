@@ -74,7 +74,8 @@ def refresh(request: Request, response: Response, x_requested_with: str = Header
         raise HTTPException(401, "الجلسة انتهت.")
     if row.revoked_at and now() - row.revoked_at > ROTATION_GRACE:
         # A rotated token came back: assume it leaked and end every session.
-        db.execute(update(RefreshToken).where(RefreshToken.user_id == row.user_id, RefreshToken.revoked_at.is_(None)).values(revoked_at=now()))
+        db.execute(update(RefreshToken).where(RefreshToken.user_id == row.user_id, RefreshToken.revoked_at.is_(None))
+                   .values(revoked_at=now() - 2 * ROTATION_GRACE))  # backdated: no grace for a killed session
         db.commit()
         raise HTTPException(401, "الجلسة اتلغت للأمان. سجّل دخول تاني.")
     row.revoked_at = row.revoked_at or now()

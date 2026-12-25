@@ -1,0 +1,68 @@
+tracks:
+- {slug: linux, title: هندسة Linux, title_en: Linux Engineering, prereqs: [], summary: processes وfile descriptors وصلاحيات وsystemd من جوه., why: كل container وكل سيرفر وكل node في Kubernetes هو Linux kernel. من غير الأساس ده التشخيص هيبقى تخمين.}
+- {slug: networking, title: الشبكات, title_en: Computer Networking, prereqs: [linux], summary: "sockets وTCP وDNS وrouting، من ناحية التشخيص العملي.", why: "معظم أعطال الـ cloud بتبان كأنها شبكة. لازم تعرف تفرّق بين DNS وrouting وfirewall وتطبيق."}
+- {slug: docker, title: Docker والـ containers, title_en: Advanced Docker & Containers, prereqs: [linux, networking], summary: "الـ container من جوه: namespaces وcgroups وlayers وشبكات وأمان.", why: وحدة النشر في كل اللي بعد كده. اللي فاهم الـ internals بيعرف يأمّنها ويشخّصها.}
+- {slug: devops, title: هندسة DevOps, title_en: DevOps Engineering, prereqs: [docker], summary: "CI/CD من الـ commit للـ production، مع gates وrollback.", why: بتحوّل النشر من خطوات يدوية لعملية متكررة وقابلة للمراجعة.}
+- {slug: aws, title: AWS, title_en: AWS Cloud Engineering, prereqs: [networking, linux], summary: "VPC وIAM وEC2 وS3، ومتى تختار إيه.", why: المكان اللي الـ infrastructure هتشتغل عليه. الـ IAM والـ VPC هما أساس كل خدمة تانية.}
+- {slug: terraform, title: Terraform, title_en: Terraform & Infrastructure as Code, prereqs: [aws, devops], summary: "state وplan وmodules، والعمل على infrastructure مع فريق.", why: بيخلّي الـ infrastructure كود يتراجع ويتكرر ويترجع لنسخة قديمة.}
+- {slug: cloudsec, title: أمن السحابة, title_en: Cloud Security, prereqs: [aws, terraform], summary: "identity وdetection ومسارات الهجوم الحقيقية.", why: معظم اختراقات الـ cloud بتبدأ من identity أو إعداد غلط، مش من ثغرة في الـ kernel.}
+- {slug: monitoring, title: المراقبة والحوادث, title_en: Monitoring & Observability, prereqs: [docker, devops], summary: "metrics وlogs وSLOs وalerts يستاهلوا تصحى عشانهم.", why: من غيرها هتعرف بالعطل من المستخدمين. ولازم تيجي قبل Kubernetes عشان تشوف اللي بيحصل جواه.}
+- {slug: kubernetes, title: Kubernetes, title_en: Kubernetes Engineering, prereqs: [docker, networking, monitoring], summary: "reconciliation وscheduling وservices وأمان الـ pods.", why: "بيحل مشكلة تشغيل containers كتير على أجهزة كتير، وبيضيف تعقيد لازم تعرف تبرره."}
+- {slug: devsecops, title: DevSecOps, title_en: DevSecOps Engineering, prereqs: [devops, cloudsec], summary: "secrets وsupply chain وفحوصات جوه الـ pipeline.", why: بيدخّل الأمان في مكان رخيص تصلّح فيه، قبل ما المشكلة توصل production.}
+- {slug: design, title: تصميم أنظمة الإنتاج, title_en: Production System Design, prereqs: [kubernetes, monitoring, cloudsec], summary: "failure modes وcapacity وقرارات تقدر تدافع عنها.", why: "هنا كل اللي فات بيتجمع في قرار واحد: نبني إيه، وليه، وهيقع إزاي؟"}
+concepts:
+- {slug: linux-fd, track: linux, title: File descriptors والـ inodes}
+- {slug: linux-process, track: linux, title: دورة حياة الـ process}
+- {slug: linux-permissions, track: linux, title: الصلاحيات والملكية}
+- {slug: net-sockets, track: networking, title: Sockets والـ ports}
+- {slug: net-troubleshoot, track: networking, title: تشخيص الاتصال بالطبقات}
+- {slug: docker-namespaces, track: docker, title: Namespaces}
+- {slug: docker-cgroups, track: docker, title: cgroups وحدود الموارد}
+- {slug: docker-capabilities, track: docker, title: Capabilities وseccomp}
+- {slug: docker-overlay, track: docker, title: Layers وOverlayFS}
+- {slug: docker-build, track: docker, title: الـ build والـ cache}
+- {slug: docker-image-security, track: docker, title: أمان الـ image}
+- {slug: docker-network, track: docker, title: شبكات Docker}
+- {slug: docker-lifecycle, track: docker, title: PID 1 والـ signals والـ health}
+- {slug: cicd-pipeline, track: devops, title: مراحل الـ pipeline والـ gates}
+- {slug: cicd-security, track: devops, title: أمان الـ CI}
+- {slug: aws-vpc, track: aws, title: تصميم الـ VPC}
+- {slug: aws-iam, track: aws, title: IAM والـ roles}
+- {slug: tf-state, track: terraform, title: الـ state والـ plan}
+- {slug: tf-security, track: terraform, title: أمان كود Terraform}
+- {slug: cloudsec-identity, track: cloudsec, title: الهوية كحد أمان}
+- {slug: cloudsec-detection, track: cloudsec, title: الكشف والتحقيق}
+- {slug: mon-signals, track: monitoring, title: Metrics وlogs وtraces}
+- {slug: mon-slo, track: monitoring, title: SLO وerror budget}
+- {slug: k8s-workloads, track: kubernetes, title: Workloads وServices}
+- {slug: k8s-security, track: kubernetes, title: أمان الـ pods}
+- {slug: devsecops-secrets, track: devsecops, title: إدارة الـ secrets}
+- {slug: devsecops-supply, track: devsecops, title: Supply chain}
+- {slug: design-failure, track: design, title: التصميم للأعطال}
+courses:
+- {slug: docker-internals, track: docker, level: advanced, title: "Container Internals: من الـ kernel للـ production", summary: كورس كامل من 8 دروس مع معملين ومشروع. بيبدأ من سؤال واحد — الـ container إيه أصلًا؟}
+- {slug: linux-core, track: linux, level: intermediate, title: Linux للي بيشغّل production, summary: الحاجات اللي بتتسأل عنها الساعة 3 الفجر.}
+- {slug: net-core, track: networking, level: intermediate, title: تشخيص الشبكات, summary: منهج ثابت بدل التخمين.}
+- {slug: devops-core, track: devops, level: intermediate, title: CI/CD على أصوله, summary: من commit لنسخة شغالة ومعروفة المصدر.}
+- {slug: aws-core, track: aws, level: intermediate, title: أساسات AWS المعمارية, summary: الشبكة والهوية قبل أي service.}
+- {slug: tf-core, track: terraform, level: intermediate, title: Terraform لفريق, summary: الـ state أولًا.}
+- {slug: cloudsec-core, track: cloudsec, level: advanced, title: الهوية والكشف, summary: "إزاي الهجوم بيحصل، وإزاي تشوفه."}
+- {slug: mon-core, track: monitoring, level: intermediate, title: SLOs والـ alerting, summary: alerts أقل ومعناها أكبر.}
+- {slug: k8s-core, track: kubernetes, level: advanced, title: Kubernetes من جوه, summary: reconciliation loop قبل أي YAML.}
+- {slug: dso-core, track: devsecops, level: advanced, title: أمان الـ pipeline, summary: الـ secrets والـ dependencies والـ artifacts.}
+- {slug: design-core, track: design, level: advanced, title: قرارات التصميم, summary: ابدأ من طريقة الوقوع.}
+modules:
+- {slug: docker-isolation, course: docker-internals, title: العزل, summary: إيه اللي الـ kernel بيعمله فعلًا.}
+- {slug: docker-images, course: docker-internals, title: الـ images, summary: الـ layers والـ build والأسرار.}
+- {slug: docker-running, course: docker-internals, title: التشغيل, summary: "الشبكة، ودورة الحياة، وCompose في production."}
+- {slug: linux-proc, course: linux-core, title: Processes وfiles}
+- {slug: linux-ops, course: linux-core, title: تشغيل الخدمات}
+- {slug: net-diag, course: net-core, title: منهج التشخيص}
+- {slug: devops-pipe, course: devops-core, title: الـ pipeline}
+- {slug: aws-net-iam, course: aws-core, title: الشبكة والهوية}
+- {slug: tf-state-mod, course: tf-core, title: الـ state}
+- {slug: cloudsec-id, course: cloudsec-core, title: مسارات الهجوم}
+- {slug: mon-slo-mod, course: mon-core, title: من metric لقرار}
+- {slug: k8s-loop, course: k8s-core, title: الـ control loop}
+- {slug: dso-pipe, course: dso-core, title: الأسرار والـ supply chain}
+- {slug: design-fail, course: design-core, title: failure modes}

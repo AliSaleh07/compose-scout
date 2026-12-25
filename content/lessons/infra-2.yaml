@@ -1,0 +1,434 @@
+lessons:
+- slug: terraform-state
+  module: tf-state-mod
+  chapter: قلب Terraform
+  title: "الـ state: الذاكرة اللي لازم تحميها"
+  summary: "إزاي Terraform بيقرر يغيّر إيه، وليه الـ state فيها أسرار، وإيه اللي يحصل لو اتنين عملوا apply مع بعض."
+  minutes: 35
+  status: published
+  concepts: [tf-state, tf-security]
+  blocks:
+  - type: md
+    text: |
+      الكود بتاعك بيقول `aws_instance.web`. AWS عندها `i-0abc123`. مين بيربط الاتنين؟ الـ **state file**. من غيره Terraform مش هيعرف إن الجهاز ده بتاعه، وهيحاول يعمل واحد جديد.
+  - type: diagram
+    title: plan بيقارن تلات حاجات
+    width: 720
+    height: 260
+    nodes:
+    - {id: code, label: الكود, sub: اللي عايزه, x: 20, y: 20, w: 150, kind: actor, detail: "ملفات `.tf`، الحالة المطلوبة."}
+    - {id: st, label: state, sub: اللي فاكره, x: 20, y: 100, w: 150, kind: store, detail: "JSON بيربط كل resource في الكود بالـ ID الحقيقي، ومعاه كل الـ attributes، والأسرار من ضمنهم."}
+    - {id: real, label: AWS API, sub: الموجود فعلًا, x: 20, y: 180, w: 150, kind: boundary, detail: "الـ plan بيعمل refresh ويقرا القيم الحقيقية. لو حد عدّل من الـ console بيبان هنا كـ drift."}
+    - {id: plan, label: plan, sub: الفرق, x: 290, y: 100, w: 140, detail: "دوّر على `-/+` و`forces replacement`. دي معناها مسح وإعادة إنشاء."}
+    - {id: ap, label: apply, x: 540, y: 100, w: 140, detail: "بينفذ وبيكتب الـ state الجديدة. لو وقف في النص، اللي اتعمل بيبقى متسجل، والـ plan الجاي بيكمّل."}
+    edges: [{a: code, b: plan}, {a: st, b: plan}, {a: real, b: plan, label: refresh}, {a: plan, b: ap, label: مراجعة}]
+    frames:
+    - {text: "الـ plan بيجمع المطلوب والمحفوظ والحقيقي.", nodes: [code, st, real, plan], edges: [0, 1, 2]}
+    - {text: "أنت بتراجع الفرق، وبعدها apply.", nodes: [plan, ap], edges: [3]}
+  - type: code
+    lang: hcl
+    title: backend.tf
+    code: |
+      terraform {
+        backend "s3" {
+          bucket       = "acme-tfstate"
+          key          = "billing/prod.tfstate"
+          region       = "eu-central-1"
+          encrypt      = true
+          use_lockfile = true
+        }
+      }
+    notes:
+    - "`key` منفصل لكل بيئة: غلطة في staging متقدرش تلمس production."
+    - "`encrypt`: تشفير at rest. الحماية الأساسية هي مين يقدر يقرا الـ bucket."
+    - "`use_lockfile`: lock في S3 نفسه، بيمنع اتنين apply مع بعض."
+    - "فعّل versioning على الـ bucket: دي طريقة الرجوع لو الـ state اتلفت."
+  - type: callout
+    tone: security
+    title: sensitive مش تشفير
+    text: "`sensitive = true` بيخفي القيمة من الـ CLI بس. القيمة بتفضل نص واضح في الـ state والـ plan، و`terraform output -json` بيطبعها. الـ ephemeral values (من 1.10) والـ write-only arguments (من 1.11) بيمنعوا القيمة تتكتب أصلًا، لو الـ provider بيدعمها."
+  - type: table
+    title: مشاكل الـ state وحلولها
+    head: [المشكلة, الحل, اللي متعملوش]
+    rows:
+    - [resource اتعمل من الـ console, "`import` block وبعدها plan", تمسحه وتعمله تاني]
+    - [غيّرت اسم resource في الكود, "`moved` block", "تعمل apply وتسيبه يتمسح ويتعمل"]
+    - [lock قديم بعد crash, "اتأكد إن مفيش apply شغال، وبعدها `force-unlock`", "`-lock=false` كعادة"]
+    - [drift, افهم مين غيّر وليه الأول, apply فورًا يرجّع إصلاح طارئ حد عمله]
+  - type: terminal
+    title: اقرا الـ plan قبل ما توافق
+    steps:
+    - {cmd: terraform plan -out=tfplan, out: "  # aws_db_instance.main must be replaced\n-/+ resource \"aws_db_instance\" \"main\" {\n      ~ identifier = \"billing\" -> \"billing-prod\" # forces replacement\n\nPlan: 1 to add, 0 to change, 1 to destroy.", guess: توافق على ده؟, why: "تغيير اسم بيمسح الـ database وبيعمل واحدة فاضية. `-out` بيضمن إن اللي راجعته هو اللي هيتنفذ."}
+    - {cmd: "terraform show -json tfplan | jq -r '.resource_changes[] | select(.change.actions | index(\"delete\")) | .address'", out: aws_db_instance.main, why: "gate بسيط للـ CI: لو طلع أي ناتج، اطلب موافقة إضافية."}
+  - type: challenge
+    title: "تحدي: انقل من غير مسح"
+    text: "على حساب تجارب أو بـ `local_file`، اعمل resource وانقله لـ module من غير ما يتعمله destroy. اثبت ده بالـ plan."
+    hints: ["`moved { from = ... to = module.x... }`، والـ plan المطلوب: 0 to destroy."]
+  references:
+  - {title: "Terraform: Manage sensitive data", url: https://developer.hashicorp.com/terraform/language/manage-sensitive-data}
+  - {title: "Terraform: S3 backend", url: https://developer.hashicorp.com/terraform/language/backend/s3}
+  - {title: "Terraform: State", url: https://developer.hashicorp.com/terraform/language/state}
+- slug: cloud-attack-path
+  module: cloudsec-id
+  chapter: من ناحية المهاجم
+  title: "من مفتاح مسروق لـ admin"
+  summary: "مسار هجوم كامل خطوة خطوة، وفين تقدر تكسره، وإيه اللي هيبان في CloudTrail."
+  minutes: 40
+  status: published
+  concepts: [cloudsec-identity, cloudsec-detection]
+  blocks:
+  - type: md
+    text: |
+      في الـ data center المهاجم بيدوّر على ثغرة. في الـ cloud بيدوّر على **credential**. اللي معاه مفتاح شغال بيستخدم نفس الـ API اللي أنت بتستخدمه، ومفيش exploit يتكشف. عشان كده الهوية هي حد الأمان الحقيقي.
+  - type: diagram
+    title: المسار، وفين يتكسر
+    width: 760
+    height: 260
+    nodes:
+    - {id: l, label: تسريب, sub: مفتاح في repo, x: 10, y: 40, w: 120, kind: actor, detail: "الكسر: متستخدمش مفاتيح دائمة. OIDC للـ CI وroles للـ workloads."}
+    - {id: r, label: استطلاع, sub: GetCallerIdentity, x: 165, y: 40, w: 140, detail: "الكشف: مفتاح CI بيتصل من IP أو بلد جديدة."}
+    - {id: e, label: تصعيد, sub: iam PassRole, x: 340, y: 40, w: 130, detail: "صلاحيات زي `iam:PassRole` مع تشغيل compute، أو `iam:CreatePolicyVersion`، بتتحول لـ admin. الكسر: permission boundary."}
+    - {id: p, label: تثبيت, sub: CreateAccessKey, x: 505, y: 40, w: 130, detail: "مفتاح جديد لمستخدم موجود، عشان يفضل بعد ما تقفل الأول."}
+    - {id: x, label: سرقة, sub: GetObject, x: 630, y: 165, w: 115, kind: store, detail: "محتاج S3 data events مفعّلة، وإلا مش هتلاقي أثر للقراءة."}
+    - {id: d, label: GuardDuty + CloudTrail, sub: الكشف, x: 240, y: 175, w: 200, kind: boundary, detail: "CloudTrail بيسجّل، وGuardDuty بيحلل. الاتنين محتاجين حد يستقبل التنبيه ويعرف يعمل إيه."}
+    edges: [{a: l, b: r}, {a: r, b: e}, {a: e, b: p}, {a: p, b: x}, {a: r, b: d, dashed: true}, {a: e, b: d, dashed: true}, {a: p, b: d, dashed: true}]
+    frames:
+    - {text: مفتاح في repo عام بيتلاقى تلقائيًا في وقت قصير جدًا., nodes: [l, r], edges: [0]}
+    - {text: "بيعرف هو مين ويقدر يعمل إيه، وبيدوّر على صلاحية توصّله لأكتر.", nodes: [r, e], edges: [1]}
+    - {text: بيثبّت نفسه قبل ما يعمل دوشة., nodes: [e, p], edges: [2]}
+    - {text: "كل خطوة سابت أثر. السؤال: حد كان بيبص؟", nodes: [r, e, p, d], edges: [4, 5, 6]}
+  - type: table
+    title: CloudTrail بيسجّل إيه افتراضيًا؟
+    head: [النوع, مثال, الافتراضي]
+    rows:
+    - [Management events, "CreateUser وRunInstances", مسجّل]
+    - [S3 data events, "GetObject وPutObject", "**مش مسجّل**. لازم تفعّله وليه تكلفة"]
+    - [Lambda invoke, Invoke, مش مسجّل]
+  - type: steps
+    title: أول ساعة بعد تسريب مفتاح
+    items:
+    - {title: عطّل المفتاح, text: "Inactive الأول ومش delete، عشان تقدر ترجع لو كسرت حاجة، والـ ID يفضل قدامك في التحقيق.", code: "aws iam update-access-key --user-name ci --access-key-id AKIA... --status Inactive"}
+    - {title: ألغِ الـ sessions المؤقتة, text: "الـ credentials اللي طلعت من `AssumeRole` بتفضل شغالة بعد تعطيل المفتاح. محتاج deny policy بشرط `aws:TokenIssueTime`."}
+    - {title: دوّر على التثبيت, text: "users ومفاتيح وroles وtrust policies وLambdas اتعملت بعد وقت التسريب."}
+    - {title: حدد اللي اتقرا, text: "ده اللي بيحدد لو فيه إبلاغ قانوني أو لعملاء."}
+    - {title: صلّح السبب, text: "تدوير المفتاح من غير إلغاء فكرة المفتاح الدائم معناه إنك هتعيد نفس اليوم."}
+  - type: callout
+    tone: production
+    title: alerts قليلة ومهمة
+    text: "ابدأ بخمسة بس: استخدام الـ root account، وإيقاف CloudTrail، وCreateAccessKey من بره الـ IaC role، وAccessDenied متكرر من نفس الهوية، وتغيير في S3 public access block."
+  - type: challenge
+    title: "تحدي: دوّر على التصعيد"
+    text: "عندك role فيها `iam:PassRole` على `*` و`lambda:CreateFunction` و`lambda:InvokeFunction`. اشرح إزاي توصل لـ admin، وبعدها اكتب تعديل واحد يقفل الطريق من غير ما يكسر الـ deploy."
+    hints: ["الـ Lambda بتشتغل بالـ role اللي اتمررتلها، مش بـ role اللي عملها.", "قيّد الـ `Resource` بتاع PassRole على ARN محدد."]
+  references:
+  - {title: "AWS: IAM security best practices", url: https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html}
+  - {title: "AWS: CloudTrail data events", url: https://docs.aws.amazon.com/awscloudtrail/latest/userguide/logging-data-events-with-cloudtrail.html}
+  - {title: "MITRE ATT&CK: Cloud matrix", url: https://attack.mitre.org/matrices/enterprise/cloud/}
+- slug: slo-alerting
+  module: mon-slo-mod
+  chapter: الفكرة
+  title: "SLO: متى تصحى من النوم"
+  summary: "من metric لـ SLI لـ SLO لـ error budget، وبعدها alert على burn rate بدل CPU."
+  minutes: 40
+  status: published
+  concepts: [mon-slo, mon-signals]
+  blocks:
+  - type: md
+    text: |
+      alert على `CPU > 80%` بيصحيك والمستخدمين مبسوطين، وبيسيبك نايم والـ checkout واقع والـ CPU 10%. المستخدم مش بيشوف الـ CPU. بيشوف request نجح ولا فشل، وسريع ولا بطيء.
+
+      - **SLI:** القياس. نسبة الـ requests الناجحة.
+      - **SLO:** الهدف. 99.9% على 30 يوم.
+      - **Error budget:** المسموح يفشل. 0.1%، يعني حوالي 43 دقيقة عطل كامل في 30 يوم.
+  - type: diagram
+    title: التلات إشارات بتجاوب تلات أسئلة
+    width: 720
+    height: 200
+    nodes:
+    - {id: m, label: Metrics, sub: فيه مشكلة؟, x: 30, y: 60, w: 150, detail: "أرقام رخيصة على مدى طويل. مناسبة للـ alerting."}
+    - {id: t, label: Traces, sub: فين؟, x: 280, y: 60, w: 150, detail: "رحلة request واحد بين الـ services. بتقولك أنهي خطوة بطيئة."}
+    - {id: l, label: Logs, sub: ليه؟, x: 530, y: 60, w: 150, kind: store, detail: "التفاصيل. لازم تكون structured وفيها trace_id عشان توصلها من الـ trace."}
+    edges: [{a: m, b: t, label: exemplar}, {a: t, b: l, label: trace_id}]
+    frames:
+    - {text: الـ alert جه من metric., nodes: [m], edges: []}
+    - {text: الـ trace حددلك الـ service., nodes: [m, t], edges: [0]}
+    - {text: "والـ log قالك السبب.", nodes: [t, l], edges: [1]}
+  - type: md
+    text: |
+      ### Burn rate
+
+      الـ burn rate هو سرعة استهلاك الـ error budget بالنسبة للـ SLO. سرعة 1 معناها إن الـ budget هيخلص بالظبط في آخر الـ 30 يوم. سرعة 14.4 معناها إن 2% من ميزانية الشهر راحت في ساعة واحدة.
+  - type: table
+    title: الأرقام المقترحة لـ SLO بقيمة 99.9% (من Google SRE Workbook)
+    head: [النوع, النافذة الطويلة, النافذة القصيرة, Burn rate, المستهلك من الـ budget]
+    rows:
+    - [صحّي حد, ساعة, 5 دقايق, "14.4", "2%"]
+    - [صحّي حد, 6 ساعات, 30 دقيقة, "6", "5%"]
+    - [ticket, 3 أيام, 6 ساعات, "1", "10%"]
+  - type: code
+    lang: yaml
+    title: Prometheus rule
+    code: |
+      - alert: CheckoutErrorBudgetFastBurn
+        expr: |
+          job:request_errors:ratio_rate1h{job="checkout"} > (14.4 * 0.001)
+          and
+          job:request_errors:ratio_rate5m{job="checkout"} > (14.4 * 0.001)
+        labels: {severity: page}
+        annotations:
+          summary: checkout بيخسر error budget بسرعة
+          runbook: https://runbooks.example.com/checkout-errors
+    notes:
+    - "`14.4 * 0.001`: السرعة × نسبة الخطأ المسموحة. يعني alert لو الأخطاء عدّت 1.44%."
+    - "النافذة الطويلة بتمنع alert على spike لثواني."
+    - "النافذة القصيرة بتخلّي الـ alert يقفل بسرعة بعد الإصلاح."
+    - "`runbook`: اللي هيصحى محتاج أول خطوة، مش رسم بياني."
+  - type: callout
+    tone: production
+    title: الـ budget قرار مش رقم
+    text: "لو الـ budget خلص، الفريق بيوقف features ويشتغل على الثبات. لو بيفضل منه كتير كل شهر، أنت حذر زيادة وتقدر تنشر أسرع. من غير القرار ده، الـ SLO مجرد لوحة."
+  - type: callout
+    tone: warn
+    title: cardinality
+    text: "كل قيمة مختلفة لـ label بتعمل time series جديدة. `user_id` كـ label في Prometheus ممكن يوقّع السيرفر. الـ IDs مكانها الـ logs والـ traces."
+  - type: challenge
+    title: "تحدي: SLO لتطبيق عندك"
+    text: "اختار تطبيق من عندك واكتب SLI واحد يهم المستخدم، وهدف واقعي، وإزاي هتقيسه. احسب الـ budget بالدقايق."
+    hints: ["قيس من أقرب نقطة للمستخدم: الـ reverse proxy أحسن من التطبيق، لأنه بيشوف لما التطبيق واقع."]
+  references:
+  - {title: "Google SRE Workbook: Alerting on SLOs", url: https://sre.google/workbook/alerting-on-slos/}
+  - {title: "Prometheus: Alerting best practices", url: https://prometheus.io/docs/practices/alerting/}
+- slug: k8s-reconciliation
+  module: k8s-loop
+  chapter: الفكرة اللي ورا كل حاجة
+  title: "Kubernetes: الحالة المطلوبة والحالة الحقيقية"
+  summary: "controllers بتقارن وتصلّح. افهم الـ loop ده وهتفهم الـ Deployment والـ Service والـ debugging."
+  minutes: 45
+  status: published
+  concepts: [k8s-workloads, k8s-security]
+  blocks:
+  - type: md
+    text: |
+      لما بتكتب `kubectl apply`، أنت مش بتقول "شغّل 3 containers". أنت بتكتب في database: "**المفروض** يكون فيه 3". بعدها programs مستقلة اسمها **controllers** بتلف باستمرار: تقارن المفروض بالموجود، وتعمل خطوة تقرّبهم.
+
+      عشان كده لما pod يموت محدش بيستدعي function اسمها restart. الـ controller بيلاقي 2 والمفروض 3، فبيعمل واحد.
+  - type: diagram
+    title: من apply لحد container شغال
+    width: 760
+    height: 330
+    nodes:
+    - {id: k, label: kubectl, x: 15, y: 130, w: 100, kind: actor, detail: "client بس. بيبعت YAML للـ API server."}
+    - {id: api, label: API server, sub: + admission, x: 165, y: 130, w: 135, detail: "الباب الوحيد. بيتأكد من الهوية والصلاحيات والـ admission (زي Pod Security)، وبعدها بيكتب في etcd."}
+    - {id: et, label: etcd, sub: الحالة المطلوبة, x: 165, y: 245, w: 135, kind: store, detail: "فيه كل حاجة، والـ Secrets من ضمنها. الـ base64 مش تشفير: فعّل encryption at rest."}
+    - {id: dc, label: Deployment controller, x: 360, y: 20, w: 170, detail: "بيعمل ReplicaSet لكل نسخة. الـ rollback = رجوع لـ ReplicaSet قديم."}
+    - {id: rs, label: ReplicaSet controller, x: 360, y: 95, w: 170, detail: "ده اللي بيعد الـ pods ويعوّض اللي مات."}
+    - {id: sch, label: Scheduler, x: 360, y: 170, w: 170, detail: "بيختار node حسب الـ **requests** والـ taints والـ affinity. مش بيشغّل حاجة."}
+    - {id: kl, label: kubelet, sub: على الـ node, x: 600, y: 130, w: 140, kind: store, detail: "بيشغّل الـ containers عن طريق containerd، وبينفذ الـ probes، ويبلّغ الحالة."}
+    - {id: ep, label: EndpointSlice, sub: pods جاهزة بس, x: 600, y: 245, w: 140, detail: "قائمة عناوين الـ pods اللي عدّت الـ readiness. الـ Service بتوزع عليهم."}
+    edges: [{a: k, b: api}, {a: api, b: et}, {a: api, b: dc, dashed: true}, {a: api, b: rs, dashed: true}, {a: api, b: sch, dashed: true}, {a: api, b: kl, label: watch, dashed: true}, {a: kl, b: ep, label: ready}]
+    frames:
+    - {text: "الـ YAML بيتفحص ويتخزن. لسه مفيش أي container.", nodes: [k, api, et], edges: [0, 1]}
+    - {text: "الـ controllers شايفين التغيير، فبيعملوا ReplicaSet وبعدها Pods.", nodes: [api, dc, rs], edges: [2, 3]}
+    - {text: "الـ pod لسه Pending. الـ scheduler بيختارله node.", nodes: [api, sch], edges: [4]}
+    - {text: "الـ kubelet على الـ node ده بيشغّله، ولما يبقى ready بيدخل الـ endpoints.", nodes: [api, kl, ep], edges: [5, 6]}
+  - type: table
+    title: الحالة بتقولك تبص فين
+    head: [اللي شايفه, مين واقف, أول أمر]
+    rows:
+    - [Pending, الـ scheduler, "`kubectl describe pod`: requests أكبر من المتاح؟"]
+    - [ImagePullBackOff, الـ kubelet, اسم الـ image أو صلاحية الـ registry]
+    - [CrashLoopBackOff, التطبيق نفسه, "`kubectl logs --previous`"]
+    - [Running و0/1 Ready, الـ readiness probe, "`describe` وبص على الـ Events"]
+    - [كله Ready ومفيش traffic, الـ Service selector, "`kubectl get endpointslices`"]
+  - type: callout
+    tone: production
+    title: liveness ممكن توقّع كل حاجة
+    text: "لو الـ livenessProbe بتفحص الـ database، والـ database بقت بطيئة، Kubernetes هيعمل restart لكل الـ pods مع بعض ويزوّد المشكلة. الـ liveness تجاوب على سؤال واحد: الـ process دي متعلّقة؟ والاعتماديات مكانها الـ readiness، وبحذر."
+  - type: code
+    lang: yaml
+    title: pod يعدّي مستوى restricted
+    code: |
+      spec:
+        automountServiceAccountToken: false
+        securityContext:
+          runAsNonRoot: true
+          seccompProfile: {type: RuntimeDefault}
+        containers:
+          - name: api
+            image: ghcr.io/acme/api@sha256:...
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: {drop: [ALL]}
+            resources:
+              requests: {cpu: 100m, memory: 128Mi}
+              limits: {memory: 256Mi}
+    notes:
+    - "`automountServiceAccountToken: false`: معظم التطبيقات مبتكلمش الـ API، فليه معاها token؟"
+    - "الأربعة المطلوبين لـ `restricted`: runAsNonRoot وseccompProfile وallowPrivilegeEscalation وdrop ALL. الـ readOnlyRootFilesystem زيادة مفيدة ومش شرط."
+    - "`requests` هي اللي الـ scheduler بيحسب بيها. من غيرها الـ node بيتملى زيادة."
+    - "مفيش cpu limit هنا عن قصد: الـ limit بيعمل throttling حتى لو الـ node فاضي. ده اختيار، ومش قاعدة."
+  - type: callout
+    tone: security
+    title: NetworkPolicy
+    text: "افتراضيًا أي pod يقدر يكلم أي pod في الـ cluster. ابدأ بـ default deny لكل namespace وافتح المطلوب. واتأكد إن الـ CNI عندك بيطبّق الـ policies، لأن بعضهم بيتجاهلها من غير ما يقول."
+  - type: challenge
+    title: "تحدي: اتوقع قبل ما تنفذ"
+    text: "على cluster تجارب (kind أو minikube): امسح pod من ReplicaSet، وبعدها غيّر label على pod شغال بحيث ميطابقش الـ selector. اكتب توقعك لعدد الـ pods في الحالتين قبل ما تجرب."
+    hints: ["الـ ReplicaSet بيعد بالـ labels، ومش بيفتكر الـ pods بأسمائها."]
+  references:
+  - {title: "Kubernetes: Controllers", url: https://kubernetes.io/docs/concepts/architecture/controller/}
+  - {title: "Kubernetes: Pod Security Standards", url: https://kubernetes.io/docs/concepts/security/pod-security-standards/}
+  - {title: "Kubernetes: Liveness, Readiness and Startup Probes", url: https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/}
+- slug: secrets-supply-chain
+  module: dso-pipe
+  chapter: اللي بيدخل واللي بيخرج
+  title: الأسرار والـ supply chain
+  summary: "ليه مسح secret من Git مش كفاية، وإزاي تعرف إن الـ image اللي شغالة هي اللي أنت بنيتها."
+  minutes: 40
+  status: published
+  concepts: [devsecops-secrets, devsecops-supply]
+  blocks:
+  - type: md
+    text: |
+      الـ pipeline بتاعك عنده صلاحية ينشر على production، وبيشغّل كود كتبه آلاف الناس اللي متعرفهمش (الـ dependencies). ده بيخليه هدف أحسن من السيرفر نفسه.
+
+      السؤالين بتوع الدرس: **الأسرار بتتسرب فين؟** و**إزاي أثبت مصدر اللي شغال؟**
+  - type: diagram
+    title: نقط الهجوم على الـ pipeline
+    width: 760
+    height: 240
+    nodes:
+    - {id: dev, label: مطوّر, sub: secret في commit, x: 10, y: 60, w: 125, kind: actor, detail: "الدفاع: pre-commit hook، وpush protection على السيرفر لأن الـ hook المحلي بيتخطّى بـ `--no-verify`."}
+    - {id: dep, label: dependency, sub: package مخترقة, x: 10, y: 160, w: 125, kind: actor, detail: "الدفاع: lockfile بـ hashes، و`npm ci`، وتأخير الترقيات الجديدة شوية، وتقليل الـ install scripts."}
+    - {id: ci, label: CI runner, sub: token + كود غريب, x: 205, y: 110, w: 145, detail: "الدفاع: permissions قليلة، وOIDC، وعزل jobs الـ PRs اللي جاية من forks عن أي secret."}
+    - {id: reg, label: registry, sub: tag بيتبدّل, x: 420, y: 110, w: 130, kind: store, detail: "الدفاع: انشر بالـ digest، ووقّع الـ image."}
+    - {id: prod, label: production, sub: verify قبل التشغيل, x: 610, y: 110, w: 135, kind: store, detail: "الدفاع: الـ cluster أو السيرفر يرفض أي image من غير توقيع من الـ pipeline بتاعك."}
+    edges: [{a: dev, b: ci}, {a: dep, b: ci}, {a: ci, b: reg, label: sign}, {a: reg, b: prod, label: verify}]
+    frames:
+    - {text: "مدخلين: الكود بتاعك وكود الناس.", nodes: [dev, dep, ci], edges: [0, 1]}
+    - {text: "الـ CI بيوقّع الناتج بهويته.", nodes: [ci, reg], edges: [2]}
+    - {text: "والـ production بيتأكد من الهوية قبل التشغيل.", nodes: [reg, prod], edges: [3]}
+  - type: steps
+    title: secret وصل لـ Git
+    items:
+    - {title: Revoke, text: "ألغِه فورًا. من لحظة الـ push اعتبره مسروق، حتى لو الـ repo خاص."}
+    - {title: راجع الاستخدام, text: "logs بتاعة الخدمة من وقت الـ commit لحد الإلغاء."}
+    - {title: نضّف التاريخ, text: "`git filter-repo`. ده بيقلل الضوضاء، ومش بيرجّع السر سر. الـ forks والـ clones والـ caches لسه معاها نسخة."}
+    - {title: امنع التكرار, text: "secret scanning في الـ CI وpush protection."}
+  - type: table
+    title: السر يتخزن فين؟
+    head: [المكان, المشكلة أو الميزة]
+    rows:
+    - [في الكود, بيفضل في التاريخ للأبد]
+    - ["`.env` على السيرفر", "مقبول لسيرفر واحد بصلاحيات 600. مفيش audit ولا تدوير"]
+    - [Secret manager, "صلاحيات وaudit وتدوير، وبيحتاج هوية توصل بيها"]
+    - [مفيش سر أصلًا, "**الأحسن**: OIDC أو role بتاخد credentials مؤقتة"]
+  - type: terminal
+    title: وقّع واتأكد
+    steps:
+    - {cmd: "cosign sign ghcr.io/acme/api@sha256:9f2c...", why: "في الـ CI من غير مفتاح مخزّن: الهوية جاية من الـ OIDC token بتاع الـ workflow."}
+    - {cmd: "cosign verify ghcr.io/acme/api@sha256:9f2c... \\\n  --certificate-identity-regexp 'https://github.com/acme/api/.github/workflows/.*' \\\n  --certificate-oidc-issuer https://token.actions.githubusercontent.com", why: "مش كفاية إن فيه توقيع. لازم تتأكد إن **صاحبه** هو الـ workflow بتاعك."}
+  - type: table
+    title: كل فحص بيشوف حاجة مختلفة
+    head: [الفحص, بيشوف, مبيشوفش]
+    rows:
+    - [SAST, أنماط خطر في الكود, إعدادات الـ runtime]
+    - [SCA, CVEs معروفة في الـ dependencies, "package خبيثة لسه محدش بلّغ عنها"]
+    - [Image scan, packages النظام جوه الـ image, أخطاء في منطق التطبيق]
+    - [DAST, سلوك التطبيق وهو شغال, كود محدش وصلّه]
+  - type: callout
+    tone: production
+    title: gate الناس تحترمه
+    text: "ابدأ بوضع التبليغ من غير منع، ونضّف الموجود، وبعدها امنع **الجديد** بس. gate بيوقف الشغل على 300 CVE قديمة هيتقفل في أول أسبوع."
+  - type: challenge
+    title: "تحدي: SBOM ليه؟"
+    text: "طلّع SBOM لـ image عندك بـ `syft`. بعدها تخيل إن فيه CVE جديدة في `openssl` النهارده: اكتب إزاي تعرف في دقيقة كل الـ images المتأثرة."
+    hints: ["لو الـ SBOMs متخزنة في مكان واحد، السؤال بيبقى بحث، ومش إعادة فحص لكل حاجة."]
+  references:
+  - {title: SLSA specification, url: https://slsa.dev/spec/}
+  - {title: "Sigstore: Verifying signatures", url: https://docs.sigstore.dev/cosign/verifying/verify/}
+  - {title: "GitHub Docs: Push protection", url: https://docs.github.com/en/code-security/secret-scanning/introduction/about-push-protection}
+- slug: design-for-failure
+  module: design-fail
+  chapter: ابدأ من الآخر
+  title: "النظام هيقع: اختار إزاي"
+  summary: "failure modes وtimeouts وretries وbackpressure، وإزاي تكتب قرار تصميم تقدر تدافع عنه."
+  minutes: 45
+  status: published
+  concepts: [design-failure]
+  blocks:
+  - type: md
+    text: |
+      أي رسمة architecture بتبان سليمة لما كل الأسهم شغالة. التصميم الحقيقي بيبدأ لما تمسح سهم وتسأل: **المستخدم هيشوف إيه؟**
+
+      مش مطلوب إن مفيش حاجة تقع. المطلوب إن اللي يقع ميجرّش معاه الباقي.
+  - type: diagram
+    title: retry storm
+    width: 740
+    height: 240
+    nodes:
+    - {id: u, label: المستخدمين, sub: 100 req/s, x: 15, y: 90, w: 130, kind: actor}
+    - {id: a, label: API, sub: 3 محاولات, x: 205, y: 90, w: 130, detail: "كل request فاشل بيتعاد. الـ 100 بيبقوا 300."}
+    - {id: s, label: Payments, sub: 3 محاولات كمان, x: 395, y: 90, w: 130, detail: "الـ retries بتتضرب في بعض: 3 × 3 = 9 محاولات لكل request أصلي."}
+    - {id: d, label: Database, sub: 900 req/s, x: 590, y: 90, w: 130, kind: store, detail: "كانت بطيئة بس. دلوقتي واقعة."}
+    - {id: c, label: circuit breaker, sub: وقّف مؤقتًا, x: 300, y: 185, w: 145, kind: boundary, detail: "بعد نسبة فشل معينة، بيرد بخطأ سريع ويدّي الـ database فرصة ترجع."}
+    edges: [{a: u, b: a, label: "100"}, {a: a, b: s, label: "300"}, {a: s, b: d, label: "900"}, {a: c, b: s, dashed: true}]
+    frames:
+    - {text: الـ database بطيئة شوية., nodes: [d], edges: []}
+    - {text: "كل طبقة بتعيد المحاولة، والحمل بيتضرب في 9.", nodes: [u, a, s, d], edges: [0, 1, 2]}
+    - {text: "الحل: retry في طبقة واحدة بس، مع backoff وjitter، وcircuit breaker.", nodes: [c, s], edges: [3]}
+  - type: table
+    title: الأدوات ومتى تضر
+    head: [الأداة, بتحل, بتضر لو]
+    rows:
+    - [Timeout, "request معلّق ماسك connection", أطول من timeout اللي فوقه]
+    - [Retry + backoff + jitter, عطل لحظي, "العملية مش idempotent: ممكن تسحب الفلوس مرتين"]
+    - [Circuit breaker, اعتمادية واقعة بتجرّ الباقي, الحد حساس زيادة فبيقفل على ضوضاء]
+    - [Queue, دفعات حمل, "من غير حد أقصى: العطل بيبقى تأخير ساعات محدش شايفه"]
+    - [Load shedding, حمل فوق الطاقة, بيرفض الطلبات المهمة قبل التافهة]
+  - type: md
+    text: |
+      ### رقمين لازم يبقوا مكتوبين
+
+      - **RPO:** تقدر تخسر بيانات قد إيه؟ backup كل 24 ساعة معناه RPO يوم كامل.
+      - **RTO:** هترجع في قد إيه؟ لو عمرك ما عملت restore، الرقم ده مجهول ومش "ساعة".
+
+      ### التوافر بيتضرب
+
+      لو كل request محتاج 3 services وكل واحدة 99.9%، الناتج حوالي 99.7%. كل اعتمادية في المسار الأساسي بتنزّل السقف. اسأل: ينفع دي تبقى async؟
+  - type: code
+    lang: markdown
+    title: "Decision record: نص صفحة"
+    code: |
+      # ADR-007: Compose على VPS واحد بدل Kubernetes
+
+      ## السياق
+      تطبيق واحد، 40 req/s، مهندس واحد. SLO: 99.5% (3.6 ساعة/شهر).
+
+      ## القرار
+      Docker Compose على VPS، وbackup كل ساعة لمكان تاني.
+
+      ## البدائل
+      - EKS: control plane وnodes وشغل صيانة، من غير احتياج حالي.
+
+      ## الثمن اللي قابلينه
+      السيرفر وقع = كله وقع. RTO المقاس في آخر تجربة: 35 دقيقة.
+
+      ## نراجع القرار لو
+      الحمل عدّى 300 req/s، أو الـ SLO بقى 99.9%.
+    notes:
+    - "السياق بأرقام: من غيرها القرار رأي."
+    - "الثمن مكتوب صراحة. ده اللي بيفرق ADR عن إعلان."
+    - "شرط المراجعة بيخلّي القرار مؤقت عن قصد."
+  - type: callout
+    tone: production
+    title: جرّب الوقوع قبل ما يحصل
+    text: "game day كل شهر: اختار عطل واحد (الـ DB واقعة، الديسك مليان، الشهادة انتهت) ونفذه على بيئة تجارب، واحسب وقت الاكتشاف ووقت الرجوع."
+  - type: challenge
+    title: "تحدي: امسح سهم"
+    text: "ارسم نظام من عندك. لكل سهم اكتب: لو وقع المستخدم يشوف إيه؟ ولو بقى **بطيء** بدل ما يقع؟ البطيء غالبًا أسوأ."
+    hints: ["البطيء بيملا الـ connection pool. لو كل request بياخد 30 ثانية وعندك 20 connection، سعتك بقت أقل من request واحد في الثانية."]
+  references:
+  - {title: "Google SRE Book: Addressing Cascading Failures", url: https://sre.google/sre-book/addressing-cascading-failures/}
+  - {title: "AWS Builders' Library: Timeouts, retries and backoff with jitter", url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/}
