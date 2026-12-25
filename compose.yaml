@@ -1,0 +1,97 @@
+name: cyber-academy
+
+x-hardening: &hardening
+  restart: unless-stopped
+  init: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  read_only: true
+  logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment: {POSTGRES_USER: academy, POSTGRES_DB: academy, POSTGRES_PASSWORD: "${DB_PASSWORD:?run ops/setup.sh first}"}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [data]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    shm_size: 128m
+    logging: {driver: json-file, options: {max-size: 10m, max-file: "3"}}
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -q -h 127.0.0.1 -U academy -d academy"], interval: 5s, timeout: 3s, retries: 20}
+
+  api:
+    <<: *hardening
+    build: {context: ., dockerfile: backend/Dockerfile}
+    image: cyber-academy-api:latest
+    environment:
+      ACADEMY_DATABASE_URL: postgresql+psycopg://academy:${DB_PASSWORD}@db:5432/academy
+      ACADEMY_SECRET_KEY: ${SECRET_KEY:?run ops/setup.sh first}
+      ACADEMY_COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      ACADEMY_ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ACADEMY_ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ACADEMY_LAB_RUNNER_URL: ${LAB_RUNNER_URL:-}
+      ACADEMY_LAB_RUNNER_TOKEN: ${LAB_RUNNER_TOKEN:-}
+      ACADEMY_LAB_TICKET_KEY: ${LAB_TICKET_KEY:-}
+      ACADEMY_LAB_TTL_MINUTES: ${LAB_TTL_MINUTES:-60}
+      FORWARDED_ALLOW_IPS: "*"  # only nginx can reach this port, and it overwrites the header
+    volumes: [assets:/data/assets]
+    tmpfs: [/tmp]
+    networks: [data, edge, labs]
+    mem_limit: 512m
+    pids_limit: 200
+    depends_on: {db: {condition: service_healthy}}
+
+  web:
+    <<: *hardening
+    build: {context: ., dockerfile: frontend/Dockerfile}
+    image: cyber-academy-web:latest
+    # Loopback only. Your existing reverse proxy terminates TLS and forwards here.
+    ports: ["127.0.0.1:${ACADEMY_PORT:-8088}:8080"]
+    tmpfs: [/tmp]
+    networks: [edge, labs]
+    mem_limit: 128m
+    pids_limit: 50
+    depends_on: {api: {condition: service_healthy}}
+
+  backup:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/backup-loop.sh"]
+    environment: {PGHOST: db, PGUSER: academy, PGDATABASE: academy, PGPASSWORD: "${DB_PASSWORD}", KEEP_DAYS: "${BACKUP_KEEP_DAYS:-14}"}
+    volumes: ["./ops/backup-loop.sh:/backup-loop.sh:ro", "./backups:/backups", "assets:/assets:ro"]
+    networks: [data]
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    depends_on: {db: {condition: service_healthy}}
+
+  # --- docker compose --profile labs ... : read docs/DEPLOY.md before enabling ---
+  lab-runner:
+    <<: *hardening
+    profiles: [labs]
+    build: {context: lab-runner}
+    image: cyber-academy-lab-runner:latest
+    environment:
+      RUNNER_TOKEN: ${LAB_RUNNER_TOKEN:-}
+      RUNNER_TICKET_KEY: ${LAB_TICKET_KEY:-}
+      RUNNER_ALLOWED_ORIGINS: ${PUBLIC_ORIGIN:-}
+      RUNNER_RUNTIME: ${LAB_RUNTIME:-}
+      RUNNER_MAX_SESSIONS: ${LAB_MAX_SESSIONS:-2}
+    volumes: ["${LAB_DOCKER_SOCK:-/var/run/docker.sock}:/var/run/docker.sock"]
+    group_add: ["${LAB_DOCKER_GID:-999}"]
+    tmpfs: [/tmp]
+    networks: [labs]  # no route to the database
+    mem_limit: 256m
+    pids_limit: 200
+
+networks:
+  edge:
+  data: {internal: true}
+  labs: {internal: true}
+
+volumes:
+  pgdata:
+  assets:

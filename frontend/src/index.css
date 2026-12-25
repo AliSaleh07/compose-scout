@@ -1,0 +1,47 @@
+@import 'tailwindcss';
+
+@theme inline {
+  --color-bg: var(--bg); --color-panel: var(--panel); --color-raised: var(--raised); --color-line: var(--line);
+  --color-ink: var(--ink); --color-dim: var(--dim); --color-copper: var(--copper); --color-good: var(--good);
+  --color-bad: var(--bad); --color-info: var(--info); --color-onc: var(--onc);
+  --font-sans: 'IBM Plex Sans Arabic', system-ui, sans-serif;
+  --font-head: 'Alexandria Variable', 'IBM Plex Sans Arabic', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, monospace;
+}
+:root { --bg: #15233d; --panel: #1b2c4c; --raised: #253a61; --line: #3b5280; --ink: #eef2fa; --dim: #aab9d6; --copper: #f0a35e; --onc: #2a1503; --good: #7fd1ae; --bad: #f59a91; --info: #94bdf7; --code: #101b30; --grid: rgba(148,189,247,.07); color-scheme: dark; }
+:root[data-theme=light] { --bg: #edf1f8; --panel: #ffffff; --raised: #e2e9f5; --line: #b9c6dd; --ink: #16233b; --dim: #4c5d7b; --copper: #a14f0c; --onc: #ffffff; --good: #17704c; --bad: #ad2f27; --info: #1f5fb0; --code: #f6f8fc; --grid: rgba(31,95,176,.08); color-scheme: light; }
+
+@layer base {
+  body { @apply bg-bg text-ink font-sans; line-height: 1.75; -webkit-font-smoothing: antialiased; }
+  h1, h2, h3, h4 { @apply font-head; line-height: 1.45; text-wrap: balance; }
+  h1 { font-size: 1.75rem; font-weight: 600; } h2 { font-size: 1.3rem; font-weight: 600; } h3 { font-size: 1.05rem; font-weight: 600; }
+  a { color: inherit; } button { cursor: pointer; } button:disabled { cursor: not-allowed; opacity: .55; }
+  :focus-visible { outline: 2px solid var(--copper); outline-offset: 2px; border-radius: 3px; }
+  input, select, textarea { @apply bg-bg border border-line rounded px-3 py-2 text-ink w-full; font-size: 1rem; }
+  code, pre, kbd { @apply font-mono; }
+}
+@layer components {
+  .btn { @apply inline-flex items-center justify-center gap-2 rounded px-4 min-h-11 font-medium border border-line text-ink no-underline whitespace-nowrap; }
+  .btn:hover:not(:disabled) { @apply bg-raised; }
+  .btn-main { @apply bg-copper border-copper; color: var(--onc); }
+  .btn-main:hover:not(:disabled) { background: color-mix(in oklab, var(--copper) 88%, var(--ink)); }
+  .btn-sm { @apply min-h-9 px-3 text-sm; }
+  .panel { @apply bg-panel border border-line rounded-md; }
+  .chip { @apply inline-flex items-center rounded-sm px-2 text-sm border border-line text-dim whitespace-nowrap; }
+  .link { @apply text-info underline underline-offset-4 decoration-1; }
+  .ltr { direction: ltr; text-align: left; unicode-bidi: isolate; }
+  .blueprint { background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px); background-size: 24px 24px; }
+}
+.md > * + * { margin-top: .85rem; }
+.md ul, .md ol { padding-inline-start: 1.4rem; } .md ul { list-style: disc; } .md ol { list-style: decimal; } .md li + li { margin-top: .3rem; }
+.md strong { font-weight: 600; } .md h3 { margin-top: 1.6rem; }
+.md :not(pre) > code, .ic { direction: ltr; unicode-bidi: isolate; background: var(--raised); border-radius: 3px; padding: .08em .35em; font-size: .88em; overflow-wrap: anywhere; }
+.md pre { direction: ltr; text-align: left; background: var(--code); border: 1px solid var(--line); border-radius: 5px; padding: .8rem 1rem; overflow-x: auto; font-size: .875rem; line-height: 1.65; }
+.codebox { direction: ltr; text-align: left; background: var(--code); overflow-x: auto; font-size: .875rem; line-height: 1.7; }
+.hljs-comment, .hljs-quote { color: var(--dim); font-style: italic; } .hljs-keyword, .hljs-built_in, .hljs-section { color: var(--copper); }
+.hljs-string, .hljs-meta .hljs-string { color: var(--good); } .hljs-number, .hljs-literal, .hljs-variable, .hljs-template-variable { color: var(--bad); }
+.hljs-attr, .hljs-attribute, .hljs-title, .hljs-name, .hljs-bullet { color: var(--info); }
+.node { cursor: pointer; } .node rect { transition: fill .2s, stroke .2s; } .edge { transition: stroke .2s, opacity .2s; }
+.flow { stroke-dasharray: 7 6; animation: flow .7s linear infinite; } @keyframes flow { to { stroke-dashoffset: -13; } }
+@media (prefers-reduced-motion: reduce) { .flow { animation: none; } * { transition: none !important; scroll-behavior: auto !important; } }
+.xterm { padding: .6rem; height: 100%; }
