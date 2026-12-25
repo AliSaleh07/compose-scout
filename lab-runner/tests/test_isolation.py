@@ -33,14 +33,18 @@ def test_sandbox_restrictions(session):
 
 def test_limits_hold(session):
     sid = session()
-    forks = "import os, time
+    forks = """
+import os, time
 n = 0
 try:
-  while n < 400:
-    if os.fork() == 0: time.sleep(4); os._exit(0)
-    n += 1
-except OSError: pass
-print(n, flush=True)"
+    while n < 400:
+        if os.fork() == 0:
+            time.sleep(4); os._exit(0)
+        n += 1
+except OSError:
+    pass
+print(n, flush=True)
+"""
     _, out = main.run_script(main.container(sid), forks, ["python3", "-c"], 10)
     assert 20 < int(out) < 128, "pids limit"
     sid2 = session()
